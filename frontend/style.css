@@ -225,6 +225,63 @@ a { color: inherit; }
 .skeleton.w60 { width: 60%; } .skeleton.w80 { width: 80%; } .skeleton.w40 { width: 40%; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 
+/* ---------- Paper trading ---------- */
+.view-switch button { padding: 5px 12px; }
+.paper-badge {
+  display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; vertical-align: 1px;
+  font-size: 9.5px; letter-spacing: 0.16em; color: #e8c37a; border: 1px solid rgba(232, 195, 122, 0.35); background: rgba(232, 195, 122, 0.06);
+}
+.ticket { margin-bottom: 22px; }
+.ticket-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 16px; }
+.ticket-form .wide { grid-column: 1 / -1; }
+.ticket-form label, .reset-row label {
+  display: flex; flex-direction: column; gap: 6px;
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted);
+}
+.ticket-form .opt { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.ticket-form input, .ticket-form select, .reset-row input {
+  background: #0a0a0a; border: 1px solid var(--line); border-radius: 10px; color: var(--text);
+  font: inherit; font-size: 14px; letter-spacing: 0; text-transform: none; padding: 9px 12px; outline: none; min-width: 0;
+}
+.ticket-form input:focus, .ticket-form select:focus, .reset-row input:focus { border-color: var(--line-strong); }
+.ticket-form select option { background: #0a0a0a; }
+.ticket-foot { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+.ticket-info { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--text-2); }
+.primary-btn.sell { background: var(--down); border-color: var(--down); }
+.primary-btn.sell:hover { background: transparent; color: var(--down); }
+.side-switch button[data-side="SELL"].active { background: var(--down); }
+.side-switch button[data-side="BUY"].active { background: var(--up); }
+.ticket-result p { margin: 0; font-size: 13px; color: var(--text-2); }
+.ticket-result p.ok { color: var(--up); }
+.ticket-result p.error { color: var(--down); }
+#p-error:not(:empty) { margin-bottom: 18px; }
+#paper-view .panel { margin-bottom: 22px; }
+
+.table-wrap { overflow-x: auto; }
+table.grid { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.grid th {
+  text-align: left; font-size: 10px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--muted); padding: 0 10px 10px; border-bottom: 1px solid var(--line-strong); white-space: nowrap;
+}
+table.grid td { padding: 11px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.grid th:first-child, table.grid td:first-child { padding-left: 0; }
+table.grid .num { text-align: right; }
+table.grid .up { color: var(--up); }
+table.grid .down { color: var(--down); }
+table.grid .muted { color: var(--muted); white-space: normal; }
+table.grid .note-cell { white-space: normal; color: var(--text-2); min-width: 160px; }
+.ostatus { font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; }
+.ostatus.filled { color: var(--up); }
+.ostatus.rejected { color: var(--down); }
+.ostatus.cancelled { color: var(--muted); }
+.link-btn { border: none; background: none; padding: 0; font-weight: 700; letter-spacing: 0.06em; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.ghost-btn { border: 1px solid var(--line-strong); background: none; border-radius: 999px; padding: 5px 12px; font-size: 11.5px; font-weight: 600; }
+.ghost-btn:hover { background: var(--white); color: #000; }
+.ghost-btn.danger { color: var(--down); border-color: rgba(224, 137, 127, 0.4); }
+.ghost-btn.danger:hover { background: var(--down); color: #000; }
+.reset-row { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+#l-result:not(:empty) { margin-top: 12px; }
+
 .colophon { padding: 16px 32px; border-top: 1px solid var(--line); text-align: center; font-size: 11px; letter-spacing: 0.03em; color: var(--muted); background: #000; }
 
 * { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.14) transparent; }
@@ -254,4 +311,6 @@ a { color: inherit; }
   .stats { grid-template-columns: repeat(2, 1fr); }
   .stats div:nth-child(odd) { border-left: none; padding-left: 0; }
   .stats div:nth-child(n+3) { border-top: 1px solid var(--line); }
+  .ticket-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #paper-view, #detail-body { scroll-margin-top: 84px; } /* clear the sticky masthead */
 }

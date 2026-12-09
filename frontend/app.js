@@ -11,6 +11,9 @@ const state = {
   selected: null,
   range: "1mo",
   chart: null,
+  view: "watch",
+  side: "BUY",
+  paper: null, // latest /api/paper/portfolio
 };
 
 const $ = (id) => document.getElementById(id);
@@ -175,8 +178,10 @@ const BRIEF_PLACEHOLDER = "A plain-language reading of today's move: how it comp
   "what trading volume says, and which news most likely drove it, with sources.";
 
 function select(sym, { scroll = true } = {}) {
+  if (state.view !== "watch") setView("watch");
   const changed = state.selected !== sym;
   state.selected = sym;
+  if (changed) $("t-result").replaceChildren();
   if (scroll && changed && window.innerWidth < 820) {
     requestAnimationFrame(() => $("detail-body").scrollIntoView({ behavior: "smooth", block: "start" }));
   }
@@ -205,6 +210,7 @@ function renderHeader() {
     ...[["Previous close", fmt(q.prevClose)], ["Day high", fmt(q.dayHigh)], ["Day low", fmt(q.dayLow)],
         ["Volume", q.volume != null ? q.volume.toLocaleString("en-IN") : "—"], ["As of", asOf]]
       .map(([k, v]) => el("div", {}, el("dt", {}, k), el("dd", {}, v))));
+  renderTicketInfo();
 }
 
 async function loadChart() {
@@ -389,6 +395,228 @@ async function explainMove() {
     btn.textContent = "Explain this move";
   }
 }
+
+// ---------- Paper trading (practice money; the user decides every trade) ----------
+const rupees = (n) => (n == null ? "—" : `₹${fmt(n)}`);
+const signedRupees = (n) => (n == null ? "—" : `${sign(n)}₹${fmt(Math.abs(n))}`);
+const pnlCell = (n) => el("td", { class: `num ${dir(n)}` }, signedRupees(n));
+const when = (iso) => new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+const TYPE_NAMES = { MARKET: "Market", LIMIT: "Limit", SL: "Stop-loss" };
+
+function setView(view) {
+  state.view = view;
+  for (const b of $("view-switch").children) b.classList.toggle("active", b.dataset.view === view);
+  const paper = view === "paper";
+  $("paper-view").hidden = !paper;
+  $("detail-body").hidden = paper || !state.selected;
+  $("empty").hidden = paper || !!state.selected;
+  document.querySelector(".stage").scrollTop = 0;
+  // On narrow screens the watchlist sits above the stage, so bring the chosen view itself into sight.
+  if (window.innerWidth < 820) $(paper ? "paper-view" : "detail-body").scrollIntoView({ block: "start" });
+  else window.scrollTo(0, 0);
+  if (paper) loadPaper();
+}
+
+function heldText(sym) {
+  const rows = (state.paper?.positions || []).filter((p) => p.symbol === sym);
+  return rows.length ? `You hold ${rows.map((p) => `${p.qty} ${p.product}`).join(" · ")}` : "";
+}
+
+function renderTicketInfo() {
+  if (!state.selected) return;
+  const qty = parseInt($("t-qty").value, 10) || 0;
+  const typed = parseFloat($("t-price").value);
+  const ref = $("t-type").value !== "MARKET" && typed > 0 ? typed : state.quotes[state.selected]?.price;
+  $("t-estimate").textContent = qty && ref ? `≈ ${rupees(qty * ref)} before charges` : "";
+  $("t-held").textContent = heldText(state.selected);
+}
+
+function setSide(side) {
+  state.side = side;
+  for (const b of $("side-switch").children) b.classList.toggle("active", b.dataset.side === side);
+  $("t-submit").textContent = side === "BUY" ? "Place paper buy" : "Place paper sell";
+  $("t-submit").classList.toggle("sell", side === "SELL");
+}
+
+function syncTypeField() {
+  const type = $("t-type").value;
+  $("t-price-wrap").hidden = type === "MARKET";
+  $("t-price").required = type !== "MARKET";
+  $("t-price-label").textContent = type === "LIMIT" ? "Limit price" : "Trigger price";
+  if (type !== "MARKET" && !$("t-price").value && state.quotes[state.selected]?.price) {
+    $("t-price").value = state.quotes[state.selected].price.toFixed(2);
+  }
+  renderTicketInfo();
+}
+
+function orderMessage(o) {
+  if (o.status === "filled") return el("p", { class: "ok" }, `${o.side === "BUY" ? "Bought" : "Sold"} · ${o.reason}`);
+  if (o.status === "open") {
+    const price = o.type === "LIMIT" ? o.limit_price : o.trigger_price;
+    return el("p", {}, `${TYPE_NAMES[o.type]} order waiting. It fills when the price reaches ${rupees(price)} during market hours.`);
+  }
+  return el("p", { class: "error" }, `Not placed: ${o.reason}`);
+}
+
+async function placeOrder(body) {
+  return api("/api/paper/orders", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+}
+
+async function submitTicket(e) {
+  e.preventDefault();
+  const type = $("t-type").value;
+  const price = parseFloat($("t-price").value);
+  const body = {
+    symbol: state.selected, side: state.side, qty: parseInt($("t-qty").value, 10), type,
+    product: $("t-product").value, note: $("t-note").value,
+    limitPrice: type === "LIMIT" ? price : null, triggerPrice: type === "SL" ? price : null,
+  };
+  const btn = $("t-submit");
+  btn.disabled = true;
+  try {
+    const o = await placeOrder(body);
+    $("t-result").replaceChildren(orderMessage(o));
+    if (o.status !== "rejected") $("t-note").value = "";
+  } catch (err) {
+    $("t-result").replaceChildren(el("p", { class: "error" }, err.message));
+  } finally {
+    btn.disabled = false;
+  }
+  await loadPortfolio();
+  renderTicketInfo();
+}
+
+async function loadPortfolio() {
+  try {
+    state.paper = await api("/api/paper/portfolio");
+  } catch (e) {
+    state.paper = null;
+    throw e;
+  } finally {
+    renderTicketInfo();
+  }
+  return state.paper;
+}
+
+function table(id, head, rows, empty) {
+  const t = $(id);
+  t.replaceChildren(
+    el("thead", {}, el("tr", {}, ...head.map(([h, cls = ""]) => el("th", { class: cls }, h)))),
+    el("tbody", {}, ...(rows.length ? rows : [el("tr", {}, el("td", { class: "muted", colspan: head.length }, empty))])));
+}
+
+async function loadPaper() {
+  try {
+    const [p, open, history] = await Promise.all([
+      loadPortfolio(), api("/api/paper/orders?status=open"), api("/api/paper/orders?limit=50")]);
+    $("p-error").replaceChildren();
+    renderPaper(p, open, history.filter((o) => o.status !== "open"));
+  } catch (e) {
+    $("p-error").replaceChildren(el("p", { class: "error" }, e.message));
+  }
+}
+
+function renderPaper(p, open, history) {
+  $("p-equity").replaceChildren(el("span", { class: "rupee" }, "₹"), fmt(p.equity));
+  const pct = p.startCash ? (p.totalPnl / p.startCash) * 100 : 0;
+  const total = $("p-total");
+  total.className = `chip large ${dir(p.totalPnl)}`;
+  total.textContent = `${signedRupees(p.totalPnl)}  (${sign(pct)}${Math.abs(pct).toFixed(2)}%) since start`;
+  $("p-stats").replaceChildren(
+    ...[["Cash", rupees(p.cash)], ["Invested", rupees(p.invested)], ["Realised P&L", signedRupees(p.realisedPnl)],
+        ["Today", signedRupees(p.todayPnl)], ["Charges paid", rupees(p.chargesPaid)]]
+      .map(([k, v]) => el("div", {}, el("dt", {}, k), el("dd", {}, v))));
+
+  table("p-positions",
+    [["Stock"], ["Product"], ["Qty", "num"], ["Avg price", "num"], ["Last price", "num"], ["Value", "num"], ["P&L", "num"], [""]],
+    p.positions.map((x) => el("tr", {},
+      el("td", {}, el("button", { class: "link-btn", onclick: () => addSymbol(x.symbol) }, short(x.symbol))),
+      el("td", {}, x.product),
+      el("td", { class: "num" }, x.qty.toLocaleString("en-IN")),
+      el("td", { class: "num" }, fmt(x.avgPrice)),
+      el("td", { class: "num" }, fmt(x.ltp)),
+      el("td", { class: "num" }, fmt(x.value)),
+      pnlCell(x.unrealisedPnl),
+      el("td", { class: "num" }, el("button", { class: "ghost-btn", onclick: () => closePosition(x) }, "Close")))),
+    "No open positions. Pick a stock under Watch and place a practice order.");
+
+  table("p-open",
+    [["Placed"], ["Stock"], ["Side"], ["Type"], ["Qty", "num"], ["Price", "num"], ["Product"], [""]],
+    open.map((o) => el("tr", {},
+      el("td", {}, when(o.created_at)),
+      el("td", {}, short(o.symbol)),
+      el("td", { class: o.side === "BUY" ? "up" : "down" }, o.side),
+      el("td", {}, TYPE_NAMES[o.type]),
+      el("td", { class: "num" }, o.qty),
+      el("td", { class: "num" }, fmt(o.limit_price ?? o.trigger_price)),
+      el("td", {}, o.product),
+      el("td", { class: "num" }, el("button", { class: "ghost-btn", onclick: () => cancelOrder(o.id) }, "Cancel")))),
+    "No waiting orders.");
+
+  table("p-history",
+    [["Time"], ["Stock"], ["Side"], ["Qty", "num"], ["Status"], ["Details"], ["Your note"]],
+    history.map((o) => el("tr", {},
+      el("td", {}, when(o.updated_at)),
+      el("td", {}, short(o.symbol)),
+      el("td", { class: o.side === "BUY" ? "up" : "down" }, o.side),
+      el("td", { class: "num" }, o.qty),
+      el("td", {}, el("span", { class: `ostatus ${o.status}` }, o.status)),
+      el("td", { class: "muted" }, o.reason || ""),
+      el("td", { class: "note-cell" }, o.note || ""))),
+    "No orders yet.");
+
+  $("l-pct").value = p.maxTradePct;
+  $("l-loss").value = p.dailyLossLimit;
+}
+
+async function closePosition(x) {
+  if (!confirm(`Paper-sell all ${x.qty} ${short(x.symbol)} (${x.product}) at market?`)) return;
+  try {
+    const o = await placeOrder({ symbol: x.symbol, side: "SELL", qty: x.qty, type: "MARKET",
+                                 product: x.product, note: "Closed from portfolio" });
+    $("p-error").replaceChildren(orderMessage(o));
+  } catch (e) {
+    $("p-error").replaceChildren(el("p", { class: "error" }, e.message));
+  }
+  loadPaper();
+}
+
+async function cancelOrder(id) {
+  try { await api(`/api/paper/orders/${id}`, { method: "DELETE" }); }
+  catch (e) { $("p-error").replaceChildren(el("p", { class: "error" }, e.message)); }
+  loadPaper();
+}
+
+async function sendSettings(path, body, okText) {
+  try {
+    await api(path, { method: path.endsWith("reset") ? "POST" : "PUT",
+                      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    $("l-result").replaceChildren(el("p", { class: "ok" }, okText));
+  } catch (e) {
+    $("l-result").replaceChildren(el("p", { class: "error" }, e.message));
+  }
+  loadPaper();
+}
+
+$("view-switch").addEventListener("click", (e) => { if (e.target.dataset?.view) setView(e.target.dataset.view); });
+$("side-switch").addEventListener("click", (e) => { if (e.target.dataset?.side) setSide(e.target.dataset.side); });
+$("t-type").addEventListener("change", syncTypeField);
+for (const id of ["t-qty", "t-price"]) $(id).addEventListener("input", renderTicketInfo);
+$("ticket").addEventListener("submit", submitTicket);
+$("limits-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  sendSettings("/api/paper/limits", { maxTradePct: parseFloat($("l-pct").value), dailyLossLimit: parseFloat($("l-loss").value) },
+               "Rules saved.");
+});
+$("reset-btn").addEventListener("click", () => {
+  const cash = parseFloat($("r-cash").value);
+  if (!confirm(`Erase all paper positions, orders and history, and start over with ₹${fmt(cash)}?`)) return;
+  sendSettings("/api/paper/reset", { startCash: cash }, "Account reset.");
+});
+loadPortfolio().catch(() => {});
+setInterval(() => { if (state.view === "paper") loadPaper(); }, REFRESH_MS);
 
 // ---------- Wiring ----------
 $("add-form").addEventListener("submit", (e) => { e.preventDefault(); addSymbol($("add-input").value); });

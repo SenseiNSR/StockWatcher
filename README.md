@@ -55,6 +55,22 @@ Your watchlist is saved in the browser.
 | `GET /api/history/{symbol}?range=1d\|5d\|1mo\|6mo\|1y\|5y` | Closing prices for the chart |
 | `GET /api/news/{symbol}` | Recent headlines |
 | `POST /api/explain/{symbol}` | AI explanation + the sources it cited |
+| `POST /api/paper/orders` | Place a paper (practice) order: `{symbol, side, qty, type, product, limitPrice, triggerPrice, note}` |
+| `GET /api/paper/orders?status=open` | Paper orders, newest first |
+| `DELETE /api/paper/orders/{id}` | Cancel a waiting paper order |
+| `GET /api/paper/portfolio` | Practice cash, positions, P&L and charges paid |
+| `PUT /api/paper/limits` | Your guardrails: `{maxTradePct, dailyLossLimit}` |
+| `POST /api/paper/reset` | Start over: `{startCash}` |
+
+## Paper trading
+
+Practise with ₹10,00,000 of pretend money: switch to **Paper** in the header for your portfolio, or use the
+**Practice order** form on any stock. You choose every trade; StockWatcher never suggests one, and no real
+order is ever placed. Fills use delayed prices plus a small slippage, Indian charges (brokerage, STT, stamp
+duty, exchange and SEBI fees, GST) are estimated, intraday positions close at 15:20, and your own guardrails
+can cap each buy and stop buying after a bad day. Data is stored locally in `data/paper.db`.
+
+Run the tests: `.venv\Scripts\python -m pip install -r requirements-dev.txt` then `.venv\Scripts\python -m pytest`.
 
 ## Ideas for later
 

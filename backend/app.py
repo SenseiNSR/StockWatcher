@@ -7,12 +7,15 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
-from . import explain, market, news
+from . import explain, market, news, paper
 
 app = FastAPI(title="StockWatcher")
-FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
+ROOT = Path(__file__).resolve().parent.parent
+FRONTEND = ROOT / "frontend"
 _pool = ThreadPoolExecutor(max_workers=8)
+book = paper.PaperBook(ROOT / "data" / "paper.db")
 
 
 def _symbol(raw: str) -> str:
@@ -70,6 +73,81 @@ def explain_move(symbol: str):
     text, engine = explain.explain_move(quote, moves, headlines, nifty)
     return {"quote": quote, "sources": headlines, "explanation": text, "engine": engine,
             "niftyPct": nifty, "volumeRatio": moves.get("volumeRatio")}
+
+
+# ---------- Paper trading (practice money only; you place every trade) ----------
+
+class OrderIn(BaseModel):
+    symbol: str
+    side: str
+    qty: int = Field(gt=0)
+    type: str = "MARKET"
+    product: str = "delivery"
+    limitPrice: float | None = None
+    triggerPrice: float | None = None
+    note: str = ""
+
+
+class ResetIn(BaseModel):
+    startCash: float = paper.DEFAULT_CASH
+
+
+class LimitsIn(BaseModel):
+    maxTradePct: float | None = None
+    dailyLossLimit: float | None = None
+
+
+def _paper_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except paper.OrderError as e:
+        raise HTTPException(400, str(e))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.post("/api/paper/orders")
+def paper_order(o: OrderIn):
+    sym = _symbol(o.symbol)
+    if sym.startswith("^"):
+        raise HTTPException(400, "Indices can't be traded; pick a stock")
+    try:
+        market.get_quote(sym)  # make sure the symbol has prices before accepting an order
+    except LookupError:
+        raise HTTPException(404, f"No price data for {sym}")
+    return _paper_call(book.place_order, sym, o.side, o.qty, type=o.type, product=o.product,
+                       limit_price=o.limitPrice, trigger_price=o.triggerPrice, note=o.note)
+
+
+@app.get("/api/paper/orders")
+def paper_orders(status: str | None = None, limit: int = 100):
+    book.process()
+    return book.orders(status)[:limit]
+
+
+@app.delete("/api/paper/orders/{order_id}")
+def paper_cancel(order_id: int):
+    return _paper_call(book.cancel_order, order_id)
+
+
+@app.get("/api/paper/portfolio")
+def paper_portfolio():
+    try:
+        return book.portfolio()
+    except LookupError as e:
+        raise HTTPException(502, f"Prices unavailable: {e}")
+
+
+@app.put("/api/paper/limits")
+def paper_limits(l: LimitsIn):
+    _paper_call(book.set_limits, max_trade_pct=l.maxTradePct, daily_loss_limit=l.dailyLossLimit)
+    return book.portfolio()
+
+
+@app.post("/api/paper/reset")
+def paper_reset(r: ResetIn):
+    _paper_call(book.reset, r.startCash)
+    return book.portfolio()
 
 
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
