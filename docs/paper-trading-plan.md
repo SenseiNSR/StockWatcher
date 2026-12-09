@@ -1,6 +1,6 @@
 # Paper trading mode: plan
 
-Status: phases 1 (engine) and 2 (API + UI) done 2026-12-09; phase 3 (journal stats) next.
+Status: phases 1 (engine), 2 (API + UI) and 3 (journal stats) done 2026-12-09; phase 4 (backtest) next.
 v1 is long-only: you can sell only what you hold.
 
 ## Guiding rule

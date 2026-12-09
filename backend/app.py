@@ -138,6 +138,18 @@ def paper_portfolio():
         raise HTTPException(502, f"Prices unavailable: {e}")
 
 
+@app.get("/api/paper/stats")
+def paper_stats():
+    """Your trading record: closed-trade stats plus account value vs the Nifty 50 over time."""
+    out = {"trades": book.trade_stats()}
+    try:
+        out["curve"] = book.equity_curve(market.daily_closes)
+    except Exception as e:  # history is a nice-to-have; the stats still work without it
+        out["curve"] = None
+        out["curveError"] = f"Price history unavailable: {e}"
+    return out
+
+
 @app.put("/api/paper/limits")
 def paper_limits(l: LimitsIn):
     _paper_call(book.set_limits, max_trade_pct=l.maxTradePct, daily_loss_limit=l.dailyLossLimit)

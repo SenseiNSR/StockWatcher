@@ -65,3 +65,21 @@ def test_limits_and_reset(client):
     client.post("/api/paper/orders", json={"symbol": "TCS", "side": "BUY", "qty": 1})
     p = client.post("/api/paper/reset", json={"startCash": 200000}).json()
     assert p["cash"] == 200000 and p["positions"] == []
+
+
+def test_stats_endpoint(client, monkeypatch):
+    monkeypatch.setattr(app_module.market, "daily_closes",
+                        lambda s, start: [("2026-12-07", 20000.0 if s == "^NSEI" else 1000.0)])
+    client.post("/api/paper/orders", json={"symbol": "TCS", "side": "BUY", "qty": 2})
+    r = client.get("/api/paper/stats").json()
+    assert r["trades"]["closedTrades"] == 0
+    assert r["curve"]["points"][0]["d"] == "2026-12-07"
+
+
+def test_stats_endpoint_survives_history_failure(client, monkeypatch):
+    def boom(s, start):
+        raise RuntimeError("offline")
+    monkeypatch.setattr(app_module.market, "daily_closes", boom)
+    r = client.get("/api/paper/stats").json()
+    assert r["curve"] is None and "offline" in r["curveError"]
+    assert r["trades"]["closedTrades"] == 0

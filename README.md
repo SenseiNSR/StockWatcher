@@ -59,6 +59,7 @@ Your watchlist is saved in the browser.
 | `GET /api/paper/orders?status=open` | Paper orders, newest first |
 | `DELETE /api/paper/orders/{id}` | Cancel a waiting paper order |
 | `GET /api/paper/portfolio` | Practice cash, positions, P&L and charges paid |
+| `GET /api/paper/stats` | Your record: win rate, average win/loss, profit factor, max drawdown, account value vs Nifty 50 by day |
 | `PUT /api/paper/limits` | Your guardrails: `{maxTradePct, dailyLossLimit}` |
 | `POST /api/paper/reset` | Start over: `{startCash}` |
 

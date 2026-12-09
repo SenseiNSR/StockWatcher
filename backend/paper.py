@@ -93,6 +93,16 @@ def charges_for(side: str, product: str, qty: int, price: float) -> float:
     return round(brokerage + stt + stamp + exchange + sebi + gst, 2)
 
 
+def max_drawdown_pct(values: list[float]) -> float:
+    """Biggest fall from a peak to a later low, as a % of that peak (0 if it never fell)."""
+    peak, worst = None, 0.0
+    for v in values:
+        peak = v if peak is None or v > peak else peak
+        if peak:
+            worst = max(worst, (peak - v) / peak * 100)
+    return round(worst, 2)
+
+
 def is_market_open(now: datetime) -> bool:
     ist = now.astimezone(IST)
     return ist.weekday() < 5 and MARKET_OPEN <= ist.time() < MARKET_CLOSE
@@ -234,11 +244,14 @@ class PaperBook:
             return dict(db.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone())
 
     def orders(self, status: str | None = None) -> list[dict]:
+        """Orders, newest first. Filled sells carry `pnl`: their net realised P&L."""
+        query = ("SELECT o.*, (SELECT SUM(f.pnl) FROM fills f WHERE f.order_id = o.id AND f.side = 'SELL')"
+                 " AS pnl FROM orders o")
         with self._db() as db:
             if status:
-                rows = db.execute("SELECT * FROM orders WHERE status = ? ORDER BY id DESC", (status,))
+                rows = db.execute(query + " WHERE o.status = ? ORDER BY o.id DESC", (status,))
             else:
-                rows = db.execute("SELECT * FROM orders ORDER BY id DESC")
+                rows = db.execute(query + " ORDER BY o.id DESC")
             return [dict(r) for r in rows]
 
     def fills(self) -> list[dict]:
@@ -371,6 +384,93 @@ class PaperBook:
         held = sum(p["qty"] * self.price_fn(p["symbol"])
                    for p in db.execute("SELECT symbol, qty FROM positions"))
         return cash + held
+
+    # ---- journal stats --------------------------------------------------------------------
+
+    def trade_stats(self) -> dict:
+        """How your closed trades went. Each filled sell counts as one closed trade."""
+        with self._db() as db:
+            pnls = [r["pnl"] for r in db.execute("SELECT pnl FROM fills WHERE side = 'SELL' ORDER BY id")]
+            charges = db.execute("SELECT COALESCE(SUM(charges), 0) FROM fills").fetchone()[0]
+            noted = db.execute("SELECT COUNT(*), SUM(note != '') FROM orders WHERE status = 'filled'").fetchone()
+        wins = [p for p in pnls if p > 0]
+        losses = [p for p in pnls if p <= 0]
+        n = len(pnls)
+        avg = lambda xs: round(sum(xs) / len(xs), 2) if xs else None
+        return {
+            "closedTrades": n,
+            "wins": len(wins),
+            "losses": len(losses),
+            "winRatePct": round(len(wins) / n * 100, 1) if n else None,
+            "avgWin": avg(wins),
+            "avgLoss": avg(losses),
+            "avgPerTrade": avg(pnls),  # expectancy: what a typical trade made or lost, after charges
+            "bestTrade": round(max(pnls), 2) if pnls else None,
+            "worstTrade": round(min(pnls), 2) if pnls else None,
+            # gross profit / gross loss; None when there are no losses yet (would be infinite)
+            "profitFactor": round(sum(wins) / -sum(losses), 2) if losses and sum(losses) < 0 else None,
+            "netRealised": round(sum(pnls), 2),
+            "chargesPaid": round(charges, 2),
+            "filledOrders": noted[0],
+            "filledWithNote": noted[1] or 0,
+        }
+
+    def equity_curve(self, closes_fn: Callable[[str, str], list[tuple[str, float]]],
+                     benchmark: str = "^NSEI") -> dict:
+        """Account value at each daily close since the account started, next to the Nifty 50
+        scaled to the same starting amount. Rebuilt from your fills and historical closes, so
+        it is complete even for days the app wasn't open.
+
+        closes_fn(symbol, start_date_iso) -> [(date_iso, close), ...] in date order.
+        """
+        with self._db() as db:
+            acct = self._account(db)
+            fills = [dict(r) for r in db.execute("SELECT * FROM fills ORDER BY id")]
+        start = acct["created_at"][:10]
+        today = self._today()
+
+        bench = [(d, c) for d, c in closes_fn(benchmark, start) if start <= d <= today]
+        closes = {s: closes_fn(s, start) for s in {f["symbol"] for f in fills}}
+        days = [d for d, _ in bench] or sorted({d for rows in closes.values() for d, _ in rows if d >= start})
+        if not days or days[-1] != today:
+            days.append(today)  # include today even before the index has a bar for it
+
+        def close_on(rows, day):
+            last = None
+            for d, c in rows:  # rows are in date order
+                if d > day:
+                    break
+                last = c
+            return last
+
+        cash, held, fi, points = acct["start_cash"], {}, 0, []
+        for day in days:
+            while fi < len(fills) and fills[fi]["ts"][:10] <= day:
+                f = fills[fi]
+                gross = f["qty"] * f["price"]
+                if f["side"] == "BUY":
+                    cash -= gross + f["charges"]
+                    held[f["symbol"]] = held.get(f["symbol"], 0) + f["qty"]
+                else:
+                    cash += gross - f["charges"]
+                    held[f["symbol"]] -= f["qty"]
+                fi += 1
+            value = cash
+            for sym, qty in held.items():
+                if qty:
+                    px = close_on(closes[sym], day)
+                    if px is None:  # no close yet (e.g. bought today before data): use the fill price
+                        px = next(f["price"] for f in reversed(fills) if f["symbol"] == sym)
+                    value += qty * px
+            points.append({"d": day, "equity": round(value, 2)})
+
+        base = bench[0][1] if bench else None
+        for p in points:
+            b = close_on(bench, p["d"]) if bench else None
+            p["benchmark"] = round(acct["start_cash"] * b / base, 2) if base and b else None
+
+        return {"startCash": acct["start_cash"], "points": points,
+                "maxDrawdownPct": max_drawdown_pct([p["equity"] for p in points])}
 
     # ---- reading --------------------------------------------------------------------------
 

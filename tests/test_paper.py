@@ -200,3 +200,75 @@ def test_reset(env):
     book.reset(500_000)
     p = book.portfolio()
     assert p["cash"] == 500_000 and p["positions"] == [] and book.orders() == []
+
+
+# ---- phase 3: journal stats -------------------------------------------------------------
+
+from backend.paper import max_drawdown_pct  # noqa: E402
+
+
+def test_max_drawdown():
+    assert max_drawdown_pct([]) == 0
+    assert max_drawdown_pct([100, 110, 120]) == 0
+    assert max_drawdown_pct([100, 120, 90, 130, 117]) == 25.0  # 120 -> 90
+
+
+def test_trade_stats_empty(env):
+    book, _, _ = env
+    s = book.trade_stats()
+    assert s["closedTrades"] == 0 and s["winRatePct"] is None and s["profitFactor"] is None
+
+
+def test_trade_stats(env):
+    book, prices, _ = env
+    book.place_order("TCS.NS", "BUY", 10, note="win")
+    prices["TCS.NS"] = 1100.0
+    book.place_order("TCS.NS", "SELL", 10)
+    book.place_order("INFY.NS", "BUY", 10)
+    prices["INFY.NS"] = 450.0
+    book.place_order("INFY.NS", "SELL", 10)
+    pnls = [f["pnl"] for f in reversed(book.fills()) if f["side"] == "SELL"]
+    s = book.trade_stats()
+    assert s["closedTrades"] == 2 and s["wins"] == 1 and s["losses"] == 1
+    assert s["winRatePct"] == 50.0
+    assert s["avgWin"] == pytest.approx(pnls[0]) and s["avgLoss"] == pytest.approx(pnls[1])
+    assert s["avgPerTrade"] == pytest.approx(sum(pnls) / 2, abs=0.01)
+    assert s["profitFactor"] == pytest.approx(pnls[0] / -pnls[1], abs=0.01)
+    assert s["filledOrders"] == 4 and s["filledWithNote"] == 1
+
+
+def test_sell_order_carries_pnl(env):
+    book, prices, _ = env
+    book.place_order("TCS.NS", "BUY", 10)
+    prices["TCS.NS"] = 1100.0
+    sell = book.place_order("TCS.NS", "SELL", 10)
+    orders = {o["id"]: o for o in book.orders()}
+    assert orders[sell["id"]]["pnl"] == pytest.approx(book.fills()[0]["pnl"])
+    assert all(o["pnl"] is None for o in orders.values() if o["side"] == "BUY")
+
+
+def test_equity_curve_rebuilt_from_fills(env):
+    book, prices, clock = env  # account created Mon 7 Dec
+    history = {
+        "^NSEI": [("2026-12-07", 20000.0), ("2026-12-08", 20200.0), ("2026-12-09", 19800.0)],
+        "TCS.NS": [("2026-12-07", 1000.0), ("2026-12-08", 1050.0), ("2026-12-09", 980.0)],
+    }
+    book.place_order("TCS.NS", "BUY", 100)  # Mon, ~₹1,00,050 + charges
+    buy = book.fills()[0]
+    clock.dt = ist(2026, 12, 9, 12, 0)       # Wed
+    curve = book.equity_curve(lambda s, start: history[s])
+    pts = curve["points"]
+    assert [p["d"] for p in pts] == ["2026-12-07", "2026-12-08", "2026-12-09"]
+    cash = 1_000_000 - 100 * buy["price"] - buy["charges"]
+    assert pts[1]["equity"] == pytest.approx(cash + 100 * 1050, abs=0.01)
+    assert pts[2]["equity"] == pytest.approx(cash + 100 * 980, abs=0.01)
+    assert pts[0]["benchmark"] == 1_000_000 and pts[2]["benchmark"] == pytest.approx(990_000)
+    peak = pts[1]["equity"]
+    assert curve["maxDrawdownPct"] == pytest.approx((peak - pts[2]["equity"]) / peak * 100, abs=0.01)
+
+
+def test_equity_curve_adds_today_without_bar(env):
+    book, _, _ = env
+    curve = book.equity_curve(lambda s, start: [])
+    assert [p["d"] for p in curve["points"]] == ["2026-12-07"]
+    assert curve["points"][0]["equity"] == 1_000_000 and curve["points"][0]["benchmark"] is None

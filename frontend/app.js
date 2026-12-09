@@ -14,6 +14,7 @@ const state = {
   view: "watch",
   side: "BUY",
   paper: null, // latest /api/paper/portfolio
+  equityChart: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -516,6 +517,75 @@ async function loadPaper() {
   } catch (e) {
     $("p-error").replaceChildren(el("p", { class: "error" }, e.message));
   }
+  loadRecord();
+}
+
+// ---------- Your record (phase 3) ----------
+async function loadRecord() {
+  try {
+    renderRecord(await api("/api/paper/stats"));
+  } catch (e) {
+    $("r-note").textContent = e.message;
+  }
+}
+
+function renderRecord({ trades: t, curve, curveError }) {
+  const pct = (n) => (n == null ? "—" : `${n.toFixed(1)}%`);
+  const money = (n) => (n == null ? "—" : signedRupees(n));
+  const tone = (n) => (n == null ? "" : dir(n));
+  $("r-stats").replaceChildren(
+    ...[["Closed trades", t.closedTrades ? `${t.closedTrades} (${t.wins}W · ${t.losses}L)` : "0", ""],
+        ["Win rate", pct(t.winRatePct), ""],
+        ["Average win", money(t.avgWin), tone(t.avgWin)],
+        ["Average loss", money(t.avgLoss), tone(t.avgLoss)],
+        ["Average per trade", money(t.avgPerTrade), tone(t.avgPerTrade)],
+        ["Profit factor", t.profitFactor == null ? "—" : t.profitFactor.toFixed(2), ""],
+        ["Max drawdown", curve ? `${curve.maxDrawdownPct.toFixed(2)}%` : "—", curve?.maxDrawdownPct ? "down" : ""],
+        ["Trades with a note", t.filledOrders ? `${t.filledWithNote} of ${t.filledOrders}` : "—", ""]]
+      .map(([k, v, cls]) => el("div", {}, el("dt", {}, k), el("dd", { class: cls }, v))));
+
+  const notes = [];
+  if (!t.closedTrades) notes.push("Stats appear after your first sell. Each sell counts as one closed trade.");
+  else notes.push("Average per trade is what a typical trade made or lost after charges. " +
+                  "Profit factor is total wins ÷ total losses: above 1 means wins outweigh losses.");
+  if (curveError) notes.push(curveError);
+  else if (curve && curve.points.length < 2) notes.push("The chart fills in one point per trading day.");
+  $("r-note").textContent = notes.join(" ");
+  drawEquity(curve?.points || []);
+}
+
+function drawEquity(points) {
+  state.equityChart?.destroy();
+  state.equityChart = new Chart($("equity-chart"), {
+    type: "line",
+    data: {
+      labels: points.map((p) => p.d),
+      datasets: [
+        { label: "Your account", data: points.map((p) => p.equity), borderColor: "#f4f4f2", borderWidth: 1.8,
+          pointRadius: points.length < 20 ? 3 : 0, pointBackgroundColor: "#f4f4f2", tension: 0.2 },
+        { label: "Nifty 50, same start", data: points.map((p) => p.benchmark), borderColor: "#6a6a67", borderWidth: 1.4,
+          borderDash: [5, 4], pointRadius: 0, tension: 0.2, spanGaps: true },
+      ],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: "rgba(0,0,0,0.92)", borderColor: "rgba(255,255,255,0.16)", borderWidth: 1, padding: 12,
+          titleColor: "#6a6a67", bodyColor: "#f4f4f2", bodyFont: { family: "Manrope", size: 12 },
+          callbacks: { label: (c) => `${c.dataset.label}: ${c.parsed.y == null ? "—" : rupees(c.parsed.y)}` },
+        },
+      },
+      scales: {
+        x: { ticks: { color: "#6a6a67", maxRotation: 0, autoSkipPadding: 16, font: { family: "Manrope", size: 11 } },
+             grid: { display: false }, border: { color: "rgba(255,255,255,0.07)" } },
+        y: { position: "right", ticks: { color: "#6a6a67", font: { family: "Manrope", size: 11 }, callback: (v) => `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 0 })}` },
+             grid: { color: "rgba(255,255,255,0.05)" }, border: { display: false } },
+      },
+    },
+  });
 }
 
 function renderPaper(p, open, history) {
@@ -556,12 +626,13 @@ function renderPaper(p, open, history) {
     "No waiting orders.");
 
   table("p-history",
-    [["Time"], ["Stock"], ["Side"], ["Qty", "num"], ["Status"], ["Details"], ["Your note"]],
+    [["Time"], ["Stock"], ["Side"], ["Qty", "num"], ["P&L", "num"], ["Status"], ["Details"], ["Your note"]],
     history.map((o) => el("tr", {},
       el("td", {}, when(o.updated_at)),
       el("td", {}, short(o.symbol)),
       el("td", { class: o.side === "BUY" ? "up" : "down" }, o.side),
       el("td", { class: "num" }, o.qty),
+      o.pnl == null ? el("td", { class: "num muted" }, "") : pnlCell(o.pnl),
       el("td", {}, el("span", { class: `ostatus ${o.status}` }, o.status)),
       el("td", { class: "muted" }, o.reason || ""),
       el("td", { class: "note-cell" }, o.note || ""))),

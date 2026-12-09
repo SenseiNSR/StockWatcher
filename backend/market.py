@@ -99,6 +99,22 @@ def get_history(symbol: str, rng: str = "1mo") -> list[dict]:
     ]
 
 
+_CLOSES_TTL = 300  # seconds
+_closes_cache: dict[tuple[str, str], tuple[float, list]] = {}
+
+
+def daily_closes(symbol: str, start: str) -> list[tuple[str, float]]:
+    """[(YYYY-MM-DD, close), ...] from `start` (ISO date) to today, oldest first."""
+    key = (symbol, start)
+    cached = _closes_cache.get(key)
+    if cached and time.time() - cached[0] < _CLOSES_TTL:
+        return cached[1]
+    hist = yf.Ticker(symbol).history(start=start, interval="1d")
+    rows = [(idx.strftime("%Y-%m-%d"), round(float(c), 2)) for idx, c in hist["Close"].items()]
+    _closes_cache[key] = (time.time(), rows)
+    return rows
+
+
 def recent_moves(symbol: str) -> dict:
     """Daily closes for the last ~10 sessions, used as context for explanations."""
     hist = yf.Ticker(symbol).history(period="1y", interval="1d")
