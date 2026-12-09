@@ -60,6 +60,8 @@ Your watchlist is saved in the browser.
 | `DELETE /api/paper/orders/{id}` | Cancel a waiting paper order |
 | `GET /api/paper/portfolio` | Practice cash, positions, P&L and charges paid |
 | `GET /api/paper/stats` | Your record: win rate, average win/loss, profit factor, max drawdown, account value vs Nifty 50 by day |
+| `GET /api/backtest/rules` | The rules you can test and their settings |
+| `POST /api/backtest` | Replay your rule: `{symbol, rule, params, start, end, capital, stopLossPct}` |
 | `PUT /api/paper/limits` | Your guardrails: `{maxTradePct, dailyLossLimit}` |
 | `POST /api/paper/reset` | Start over: `{startCash}` |
 
@@ -70,6 +72,14 @@ Practise with ₹10,00,000 of pretend money: switch to **Paper** in the header f
 order is ever placed. Fills use delayed prices plus a small slippage, Indian charges (brokerage, STT, stamp
 duty, exchange and SEBI fees, GST) are estimated, intraday positions close at 15:20, and your own guardrails
 can cap each buy and stop buying after a bad day. Data is stored locally in `data/paper.db`.
+
+### Time machine (Backtest)
+
+Pick a stock, a date range and one of three rules (moving-average crossover, N-day high breakout or RSI
+threshold), set its numbers and an optional stop-loss, and see how it would have done against buying and
+holding the stock and against the Nifty 50. Signals are read at the close and traded at the next day's open,
+with slippage and delivery charges. It tests your rule; it doesn't suggest one, and past results don't
+predict future ones.
 
 Run the tests: `.venv\Scripts\python -m pip install -r requirements-dev.txt` then `.venv\Scripts\python -m pytest`.
 

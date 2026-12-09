@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import explain, market, news, paper
+from . import backtest, explain, market, news, paper
 
 app = FastAPI(title="StockWatcher")
 ROOT = Path(__file__).resolve().parent.parent
@@ -160,6 +160,66 @@ def paper_limits(l: LimitsIn):
 def paper_reset(r: ResetIn):
     _paper_call(book.reset, r.startCash)
     return book.portfolio()
+
+
+# ---------- Time machine: test YOUR rule on past prices ----------
+
+class BacktestIn(BaseModel):
+    symbol: str
+    rule: str
+    params: dict = {}
+    start: str
+    end: str
+    capital: float = 100_000.0
+    stopLossPct: float | None = None
+
+
+@app.get("/api/backtest/rules")
+def backtest_rules():
+    return {k: {"name": v["name"], "help": v["help"],
+                "params": {p: {"default": d, "min": lo, "max": hi} for p, (d, lo, hi) in v["params"].items()}}
+            for k, v in backtest.RULES.items()}
+
+
+@app.post("/api/backtest")
+def run_backtest(b: BacktestIn):
+    from datetime import date, timedelta
+    sym = _symbol(b.symbol)
+    if sym.startswith("^"):
+        raise HTTPException(400, "Pick a stock, not an index")
+    try:
+        start, end = date.fromisoformat(b.start), date.fromisoformat(b.end)
+    except ValueError:
+        raise HTTPException(400, "Dates must look like 2024-01-31")
+    end = min(end, date.today())
+    if start >= end:
+        raise HTTPException(400, "The start date must be before the end date")
+    if (end - start).days > 366 * 20:
+        raise HTTPException(400, "Test at most 20 years at a time")
+    try:
+        params = backtest.check_params(b.rule, b.params)
+    except backtest.BacktestError as e:
+        raise HTTPException(400, str(e))
+
+    # Fetch extra days before the start so the rule's indicators are ready on day one.
+    warm = (start - timedelta(days=int(backtest.lookback(b.rule, params) * 1.6) + 15)).isoformat()
+    try:
+        bars = market.daily_bars(sym, warm, end.isoformat())
+    except Exception as e:
+        raise HTTPException(502, f"Price history unavailable: {e}")
+    if not bars:
+        raise HTTPException(404, f"No price history for {sym} in that range")
+    try:
+        bench = market.daily_bars("^NSEI", start.isoformat(), end.isoformat())
+    except Exception:
+        bench = None  # the comparison line is optional
+    try:
+        result = backtest.run(bars, b.rule, params, start=start.isoformat(), capital=b.capital,
+                              stop_loss_pct=b.stopLossPct, benchmark=bench)
+    except backtest.BacktestError as e:
+        raise HTTPException(400, str(e))
+    result["symbol"] = sym
+    return result
 
 
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")

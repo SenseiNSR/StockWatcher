@@ -178,11 +178,17 @@ function removeSymbol(sym) {
 const BRIEF_PLACEHOLDER = "A plain-language reading of today's move: how it compares with the market, " +
   "what trading volume says, and which news most likely drove it, with sources.";
 
-function select(sym, { scroll = true } = {}) {
-  if (state.view !== "watch") setView("watch");
-  const changed = state.selected !== sym;
+// `background`: the first automatic pick on page load, which must not pull you away from Paper or Backtest.
+function select(sym, { scroll = true, background = false } = {}) {
+  if (state.view !== "watch" && !background) {
+    state.selected = sym;
+    return setView("watch");  // setView loads this stock's details
+  }
+  const changed = state.detailFor !== sym;
   state.selected = sym;
   if (changed) $("t-result").replaceChildren();
+  if (state.view !== "watch") { renderWatchlist(); return; }  // details load when you switch back
+  state.detailFor = sym;
   if (scroll && changed && window.innerWidth < 820) {
     requestAnimationFrame(() => $("detail-body").scrollIntoView({ behavior: "smooth", block: "start" }));
   }
@@ -407,15 +413,19 @@ const TYPE_NAMES = { MARKET: "Market", LIMIT: "Limit", SL: "Stop-loss" };
 function setView(view) {
   state.view = view;
   for (const b of $("view-switch").children) b.classList.toggle("active", b.dataset.view === view);
-  const paper = view === "paper";
-  $("paper-view").hidden = !paper;
-  $("detail-body").hidden = paper || !state.selected;
-  $("empty").hidden = paper || !!state.selected;
+  const watch = view === "watch";
+  $("paper-view").hidden = view !== "paper";
+  $("backtest-view").hidden = view !== "backtest";
+  $("detail-body").hidden = !watch || !state.selected;
+  $("empty").hidden = !watch || !!state.selected;
   document.querySelector(".stage").scrollTop = 0;
   // On narrow screens the watchlist sits above the stage, so bring the chosen view itself into sight.
-  if (window.innerWidth < 820) $(paper ? "paper-view" : "detail-body").scrollIntoView({ block: "start" });
+  const target = { watch: "detail-body", paper: "paper-view", backtest: "backtest-view" }[view];
+  if (window.innerWidth < 820) $(target).scrollIntoView({ block: "start" });
   else window.scrollTo(0, 0);
-  if (paper) loadPaper();
+  if (watch && state.selected && state.detailFor !== state.selected) select(state.selected, { scroll: false });
+  if (view === "paper") loadPaper();
+  if (view === "backtest") openBacktest();
 }
 
 function heldText(sym) {
@@ -689,6 +699,136 @@ $("reset-btn").addEventListener("click", () => {
 loadPortfolio().catch(() => {});
 setInterval(() => { if (state.view === "paper") loadPaper(); }, REFRESH_MS);
 
+// ---------- Time machine (phase 4) ----------
+const PARAM_LABELS = { fast: "Fast average (days)", slow: "Slow average (days)", entry: "N: high of last N days",
+  exit: "M: low of last M days", period: "RSI period (days)", buyBelow: "Buy when RSI below", sellAbove: "Sell when RSI above" };
+let btRules = null;
+let btChart = null;
+
+async function openBacktest() {
+  if (!$("bt-symbol").value) $("bt-symbol").value = short(state.selected || state.watchlist[0] || "RELIANCE.NS");
+  if (!$("bt-end").value) {
+    const today = new Date();
+    const iso = (d) => d.toISOString().slice(0, 10);
+    $("bt-end").value = iso(today);
+    $("bt-start").value = iso(new Date(today.getFullYear() - 3, today.getMonth(), today.getDate()));
+  }
+  if (btRules) return;
+  try {
+    btRules = await api("/api/backtest/rules");
+    $("bt-rule").replaceChildren(...Object.entries(btRules).map(([k, r]) => el("option", { value: k }, r.name)));
+    renderRuleParams();
+  } catch (e) {
+    $("bt-error").replaceChildren(el("p", { class: "error" }, e.message));
+  }
+}
+
+function renderRuleParams() {
+  const rule = btRules[$("bt-rule").value];
+  $("bt-help").textContent = rule.help;
+  $("bt-params").replaceChildren(...Object.entries(rule.params).map(([k, p]) =>
+    el("label", {}, PARAM_LABELS[k] || k,
+      el("input", { type: "number", "data-param": k, min: p.min, max: p.max, step: 1, value: p.default, required: "" }))));
+}
+
+async function runBacktest(e) {
+  e.preventDefault();
+  const params = {};
+  for (const input of $("bt-params").querySelectorAll("input")) params[input.dataset.param] = parseInt(input.value, 10);
+  const stop = parseFloat($("bt-stop").value);
+  const body = {
+    symbol: $("bt-symbol").value, rule: $("bt-rule").value, params,
+    start: $("bt-start").value, end: $("bt-end").value,
+    capital: parseFloat($("bt-capital").value), stopLossPct: stop > 0 ? stop : null,
+  };
+  const btn = $("bt-submit");
+  btn.disabled = true;
+  btn.textContent = "Replaying…";
+  $("bt-error").replaceChildren();
+  try {
+    const r = await api("/api/backtest", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    renderBacktest(r);
+  } catch (err) {
+    $("bt-error").replaceChildren(el("p", { class: "error" }, err.message));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Run test";
+  }
+}
+
+function renderBacktest(r) {
+  const s = r.summary;
+  const pctTxt = (n) => (n == null ? "—" : `${sign(n)}${Math.abs(n).toFixed(2)}%`);
+  const day = (d) => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  $("bt-results").hidden = false;
+  $("bt-title").textContent = `${short(r.symbol)} · ${r.ruleName} · ${day(r.from)} – ${day(r.to)}`;
+  const vs = s.returnPct - s.buyHoldPct;
+  $("bt-headline").textContent = `Your rule ${s.returnPct >= 0 ? "made" : "lost"} ${Math.abs(s.returnPct).toFixed(2)}%, ` +
+    `${vs >= 0 ? "beating" : "trailing"} buy & hold by ${Math.abs(vs).toFixed(2)} points`;
+  $("bt-stats").replaceChildren(
+    ...[["Your rule", pctTxt(s.returnPct), dir(s.returnPct)],
+        ["Buy & hold", pctTxt(s.buyHoldPct), dir(s.buyHoldPct)],
+        ["Nifty 50", pctTxt(s.benchmarkPct), s.benchmarkPct == null ? "" : dir(s.benchmarkPct)],
+        ["Final value", rupees(s.finalValue), ""],
+        ["Closed trades", String(s.trades), ""],
+        ["Win rate", s.winRatePct == null ? "—" : `${s.winRatePct.toFixed(1)}%`, ""],
+        ["Max drawdown", `${s.maxDrawdownPct.toFixed(1)}% (hold ${s.buyHoldDrawdownPct.toFixed(1)}%)`, s.maxDrawdownPct ? "down" : ""],
+        ["Time in market", `${s.timeInMarketPct.toFixed(0)}%`, ""]]
+      .map(([k, v, cls]) => el("div", {}, el("dt", {}, k), el("dd", { class: cls }, v))));
+
+  btChart?.destroy();
+  const pts = r.curve;
+  btChart = new Chart($("bt-chart"), {
+    type: "line",
+    data: {
+      labels: pts.map((p) => p.d),
+      datasets: [
+        { label: "Your rule", data: pts.map((p) => p.equity), borderColor: "#f4f4f2", borderWidth: 1.8, pointRadius: 0, tension: 0.1 },
+        { label: "Buy & hold", data: pts.map((p) => p.buyHold), borderColor: "#e8c37a", borderWidth: 1.3, pointRadius: 0, tension: 0.1 },
+        { label: "Nifty 50", data: pts.map((p) => p.benchmark ?? null), borderColor: "#6a6a67", borderWidth: 1.3,
+          borderDash: [5, 4], pointRadius: 0, tension: 0.1, spanGaps: true },
+      ],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: { duration: 400 },
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: "rgba(0,0,0,0.92)", borderColor: "rgba(255,255,255,0.16)", borderWidth: 1, padding: 12,
+          titleColor: "#6a6a67", bodyColor: "#f4f4f2", bodyFont: { family: "Manrope", size: 12 },
+          callbacks: { label: (c) => `${c.dataset.label}: ${c.parsed.y == null ? "—" : rupees(c.parsed.y)}` },
+        },
+      },
+      scales: {
+        x: { ticks: { color: "#6a6a67", maxRotation: 0, autoSkipPadding: 24, maxTicksLimit: 6, font: { family: "Manrope", size: 11 } },
+             grid: { display: false }, border: { color: "rgba(255,255,255,0.07)" } },
+        y: { position: "right", ticks: { color: "#6a6a67", font: { family: "Manrope", size: 11 },
+               callback: (v) => `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 0 })}` },
+             grid: { color: "rgba(255,255,255,0.05)" }, border: { display: false } },
+      },
+    },
+  });
+
+  table("bt-trades",
+    [["Bought"], ["Price", "num"], ["Sold"], ["Price", "num"], ["Qty", "num"], ["Charges", "num"], ["P&L", "num"], ["Return", "num"], ["Exit"]],
+    r.trades.slice().reverse().map((t) => el("tr", {},
+      el("td", {}, day(t.entryDate)),
+      el("td", { class: "num" }, fmt(t.entryPrice)),
+      el("td", {}, t.open ? "—" : day(t.exitDate)),
+      el("td", { class: "num" }, fmt(t.exitPrice)),
+      el("td", { class: "num" }, t.qty.toLocaleString("en-IN")),
+      el("td", { class: "num" }, fmt(t.charges)),
+      pnlCell(t.pnl),
+      el("td", { class: `num ${dir(t.returnPct)}` }, pctTxt(t.returnPct)),
+      el("td", { class: "muted" }, t.reason))),
+    "The rule never bought in this period. Try a longer range or different settings.");
+}
+
+$("bt-rule").addEventListener("change", renderRuleParams);
+$("bt-form").addEventListener("submit", runBacktest);
+
 // ---------- Wiring ----------
 $("add-form").addEventListener("submit", (e) => { e.preventDefault(); addSymbol($("add-input").value); });
 $("explain-btn").addEventListener("click", explainMove);
@@ -703,5 +843,5 @@ $("ranges").addEventListener("click", (e) => {
 marketStatus();
 setInterval(marketStatus, 60_000);
 renderWatchlist();
-refreshQuotes().then(() => { if (state.watchlist.length) select(state.watchlist[0], { scroll: false }); });
+refreshQuotes().then(() => { if (state.watchlist.length) select(state.watchlist[0], { scroll: false, background: true }); });
 setInterval(refreshQuotes, REFRESH_MS);

@@ -115,6 +115,25 @@ def daily_closes(symbol: str, start: str) -> list[tuple[str, float]]:
     return rows
 
 
+_bars_cache: dict[tuple[str, str, str], tuple[float, list]] = {}
+
+
+def daily_bars(symbol: str, start: str, end: str) -> list[dict]:
+    """Daily OHLC bars [{"d", "o", "h", "l", "c"}] from start to end (ISO dates, inclusive)."""
+    key = (symbol, start, end)
+    cached = _bars_cache.get(key)
+    if cached and time.time() - cached[0] < _CLOSES_TTL:
+        return cached[1]
+    from datetime import date, timedelta
+    end_excl = (date.fromisoformat(end) + timedelta(days=1)).isoformat()  # yfinance's end is exclusive
+    hist = yf.Ticker(symbol).history(start=start, end=end_excl, interval="1d", auto_adjust=True)
+    rows = [{"d": idx.strftime("%Y-%m-%d"), "o": round(float(r["Open"]), 2), "h": round(float(r["High"]), 2),
+             "l": round(float(r["Low"]), 2), "c": round(float(r["Close"]), 2)}
+            for idx, r in hist.iterrows() if r["Close"] == r["Close"]]  # skip NaN rows
+    _bars_cache[key] = (time.time(), rows)
+    return rows
+
+
 def recent_moves(symbol: str) -> dict:
     """Daily closes for the last ~10 sessions, used as context for explanations."""
     hist = yf.Ticker(symbol).history(period="1y", interval="1d")

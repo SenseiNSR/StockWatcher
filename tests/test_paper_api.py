@@ -83,3 +83,21 @@ def test_stats_endpoint_survives_history_failure(client, monkeypatch):
     r = client.get("/api/paper/stats").json()
     assert r["curve"] is None and "offline" in r["curveError"]
     assert r["trades"]["closedTrades"] == 0
+
+
+def test_backtest_endpoint(client, monkeypatch):
+    from datetime import date, timedelta
+    d0 = date(2025, 1, 1)
+    bars = [{"d": (d0 + timedelta(days=i)).isoformat(), "o": 100 + i, "h": 101 + i, "l": 99 + i, "c": 100 + i}
+            for i in range(120)]
+    monkeypatch.setattr(app_module.market, "daily_bars", lambda s, a, b: bars)
+    body = {"symbol": "tcs", "rule": "sma_cross", "params": {"fast": 5, "slow": 10},
+            "start": "2025-02-01", "end": "2025-04-30"}
+    r = client.post("/api/backtest", json=body)
+    assert r.status_code == 200
+    j = r.json()
+    assert j["symbol"] == "TCS.NS" and j["from"] == "2025-02-01" and j["summary"]["buyHoldPct"] > 0
+    assert client.post("/api/backtest", json={**body, "params": {"fast": 10, "slow": 5}}).status_code == 400
+    assert client.post("/api/backtest", json={**body, "start": "2025-05-01"}).status_code == 400
+    assert client.post("/api/backtest", json={**body, "symbol": "^NSEI"}).status_code == 400
+    assert client.get("/api/backtest/rules").json()["rsi"]["params"]["period"]["default"] == 14
