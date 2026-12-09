@@ -1,0 +1,63 @@
+# StockWatcher
+
+A watchlist dashboard for Indian stocks (NSE/BSE) with price charts, a news feed, and an
+**"Explain this move"** button. The button finds the recent news that most likely caused a price move
+and explains it in plain language, with numbered sources.
+
+StockWatcher explains what happened. It does **not** give buy/sell/hold calls or price targets. In India,
+stock recommendations are regulated advice that needs SEBI registration.
+
+## Stack
+
+| Part | Tech |
+|---|---|
+| Backend | Python, FastAPI |
+| Prices & history | Yahoo Finance via `yfinance` (free, may be delayed) |
+| News | Google News RSS search, India edition (free, no key) |
+| Explanations | Built-in keyword rules (free, offline); optional AI engines |
+| Frontend | Plain HTML/CSS/JS + Chart.js |
+
+## Run it (Windows, PowerShell)
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python -m uvicorn backend.app:app --port 8000 --reload
+```
+
+Open http://localhost:8000.
+
+### How "Explain this move" works (free)
+
+The built-in explainer is free, works offline and needs no API key. It:
+
+- compares the stock's move with the Nifty 50, to separate company news from market-wide moves
+- checks trading volume against its 20-day average (heavy volume usually means real news)
+- notes when the price is near its 52-week high or low
+- picks out recent headlines that match the move (results, brokerage notes, sector news, orders,
+  regulatory notices and similar) and cites them as [1], [2]
+
+It uses keyword rules, not AI, so it shows which headlines are likely related rather than proving a cause.
+
+Optional AI engines are supported but not needed: a local Ollama model (if one is running) or the
+Claude API (only if `ANTHROPIC_API_KEY` is set).
+
+## Symbols
+
+Type `SBIN` and it becomes `SBIN.NS` (NSE). Use `.BO` for BSE (for example `500325.BO`) and `^NSEI` for the Nifty 50.
+Your watchlist is saved in the browser.
+
+## API
+
+| Endpoint | What it returns |
+|---|---|
+| `GET /api/quotes?symbols=RELIANCE,TCS` | Latest price, change, day range |
+| `GET /api/history/{symbol}?range=1d\|5d\|1mo\|6mo\|1y\|5y` | Closing prices for the chart |
+| `GET /api/news/{symbol}` | Recent headlines |
+| `POST /api/explain/{symbol}` | AI explanation + the sources it cited |
+
+## Ideas for later
+
+- Auto-flag big movers (for example ±3%) and pre-generate their explanations
+- Hindi and regional-language explanations
+- An MCP server so you can ask Claude "what happened with my watchlist today?"

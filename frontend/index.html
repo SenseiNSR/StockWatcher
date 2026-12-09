@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StockWatcher</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Manrope:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <div class="grain" aria-hidden="true"></div>
+
+  <header class="masthead">
+    <div class="brand">
+      <div class="monogram">SW</div>
+      <div>
+        <div class="wordmark">StockWatcher</div>
+        <div class="tagline">Indian Equities · Private Desk</div>
+      </div>
+    </div>
+
+    <div class="index-ticker" id="nifty">
+      <span class="label">Nifty 50</span>
+      <span class="value" id="nifty-value">—</span>
+      <span class="chip" id="nifty-change"></span>
+    </div>
+
+    <div class="status">
+      <span class="market-pill" id="market-pill"><i></i><span id="market-text">—</span></span>
+      <span class="updated" id="updated"></span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="rail">
+      <div class="rail-head">
+        <span class="eyebrow">Watchlist</span>
+        <span class="count" id="wl-count"></span>
+      </div>
+      <form id="add-form" class="add-form" autocomplete="off">
+        <input id="add-input" placeholder="Add a symbol — SBIN, 500325.BO" aria-label="Add symbol" />
+        <button type="submit" aria-label="Add">+</button>
+      </form>
+      <div id="add-error" class="add-error"></div>
+      <ul id="watchlist" class="watchlist"></ul>
+    </aside>
+
+    <section class="stage">
+      <div class="empty" id="empty">
+        <div class="empty-mark">SW</div>
+        <p>Select a holding from your watchlist.</p>
+      </div>
+
+      <div id="detail-body" hidden>
+        <section class="hero">
+          <div class="hero-left">
+            <div class="eyebrow" id="d-symbol"></div>
+            <h1 id="d-name"></h1>
+          </div>
+          <div class="hero-right">
+            <div class="price" id="d-price"></div>
+            <div class="chip large" id="d-change"></div>
+          </div>
+        </section>
+
+        <dl class="stats" id="d-stats"></dl>
+
+        <section class="panel chart-panel">
+          <header class="panel-head">
+            <div class="perf-title">
+              <h2>Performance</h2>
+              <span id="range-change"></span>
+            </div>
+            <div class="segmented" id="ranges">
+              <button data-range="1d">1D</button>
+              <button data-range="5d">5D</button>
+              <button data-range="1mo" class="active">1M</button>
+              <button data-range="6mo">6M</button>
+              <button data-range="1y">1Y</button>
+              <button data-range="5y">5Y</button>
+            </div>
+          </header>
+          <div class="chart-wrap"><canvas id="chart"></canvas></div>
+        </section>
+
+        <div class="columns">
+          <section class="panel brief">
+            <header class="panel-head">
+              <div>
+                <div class="eyebrow strong">The Brief</div>
+                <h2>Why did it move?</h2>
+              </div>
+              <button id="explain-btn" class="primary-btn">Explain this move</button>
+            </header>
+            <div id="explain-out" class="brief-body">
+              <p class="placeholder">A plain-language reading of today's move: how it compares with the market,
+                what trading volume says, and which news most likely drove it, with sources.</p>
+            </div>
+          </section>
+
+          <section class="panel wire">
+            <header class="panel-head">
+              <div>
+                <div class="eyebrow">The Wire</div>
+                <h2>Latest news</h2>
+              </div>
+            </header>
+            <ul class="news" id="news"></ul>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="colophon">
+    For education and information only. StockWatcher does not give investment advice or buy/sell recommendations.
+    Prices may be delayed. Summaries can be wrong: always read the sources.
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
