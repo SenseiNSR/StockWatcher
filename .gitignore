@@ -2,3 +2,6 @@
 __pycache__/
 *.pyc
 .env
+
+# Paper trading database (local practice account)
+data/
