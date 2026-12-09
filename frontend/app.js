@@ -416,11 +416,12 @@ function setView(view) {
   const watch = view === "watch";
   $("paper-view").hidden = view !== "paper";
   $("backtest-view").hidden = view !== "backtest";
+  $("screen-view").hidden = view !== "screen";
   $("detail-body").hidden = !watch || !state.selected;
   $("empty").hidden = !watch || !!state.selected;
   document.querySelector(".stage").scrollTop = 0;
   // On narrow screens the watchlist sits above the stage, so bring the chosen view itself into sight.
-  const target = { watch: "detail-body", paper: "paper-view", backtest: "backtest-view" }[view];
+  const target = { watch: "detail-body", paper: "paper-view", backtest: "backtest-view", screen: "screen-view" }[view];
   if (window.innerWidth < 820) $(target).scrollIntoView({ block: "start" });
   else window.scrollTo(0, 0);
   if (watch && state.selected && state.detailFor !== state.selected) select(state.selected, { scroll: false });
@@ -828,6 +829,69 @@ function renderBacktest(r) {
 
 $("bt-rule").addEventListener("change", renderRuleParams);
 $("bt-form").addEventListener("submit", runBacktest);
+
+// ---------- Screen (phase 5): facts that match YOUR conditions, A to Z ----------
+function testOnBacktest(sym) {
+  $("bt-symbol").value = short(sym);
+  setView("backtest");
+}
+
+async function runScreen(e) {
+  e.preventDefault();
+  const filters = {};
+  for (const input of $("sc-form").querySelectorAll("[data-f]")) {
+    if (input.value === "") continue;
+    filters[input.dataset.f] = input.tagName === "SELECT" ? input.value : parseFloat(input.value);
+  }
+  const universe = $("sc-universe").value;
+  const symbols = universe === "custom" ? $("sc-custom").value.split(/[\s,]+/).filter(Boolean)
+    : universe === "watchlist" ? state.watchlist : [];
+  const btn = $("sc-submit");
+  btn.disabled = true;
+  btn.textContent = "Checking…";
+  $("sc-error").replaceChildren();
+  try {
+    const r = await api("/api/screen", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ universe, symbols, filters }) });
+    renderScreen(r);
+  } catch (err) {
+    $("sc-error").replaceChildren(el("p", { class: "error" }, err.message));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Run screen";
+  }
+}
+
+function renderScreen(r) {
+  const pctTxt = (n) => (n == null ? "—" : `${sign(n)}${Math.abs(n).toFixed(2)}%`);
+  $("sc-results").hidden = false;
+  $("sc-headline").textContent = r.matches.length
+    ? `${r.matches.length} of ${r.checked} stocks meet your conditions`
+    : `None of the ${r.checked} stocks meet your conditions`;
+  $("sc-meta").textContent = r.missing.length ? `No data for ${r.missing.map(short).join(", ")}` : "";
+  table("sc-table",
+    [["Stock"], ["Price", "num"], ["Today", "num"], ["Volume vs avg", "num"], ["Below 52w high", "num"],
+     ["Above 52w low", "num"], ["vs 50-day", "num"], ["vs 200-day", "num"], ["RSI", "num"], [""]],
+    r.matches.map((m) => el("tr", {},
+      el("td", {}, el("button", { class: "link-btn", onclick: () => addSymbol(m.symbol) }, short(m.symbol))),
+      el("td", { class: "num" }, fmt(m.price)),
+      el("td", { class: `num ${dir(m.changePct)}` }, pctTxt(m.changePct)),
+      el("td", { class: "num" }, m.volumeRatio == null ? "—" : `${m.volumeRatio.toFixed(2)}×`),
+      el("td", { class: "num" }, m.fromHighPct == null ? "—" : `${m.fromHighPct.toFixed(1)}%`),
+      el("td", { class: "num" }, m.fromLowPct == null ? "—" : `${m.fromLowPct.toFixed(1)}%`),
+      el("td", { class: `num ${m.vsSma50Pct == null ? "" : dir(m.vsSma50Pct)}` }, pctTxt(m.vsSma50Pct)),
+      el("td", { class: `num ${m.vsSma200Pct == null ? "" : dir(m.vsSma200Pct)}` }, pctTxt(m.vsSma200Pct)),
+      el("td", { class: "num" }, m.rsi14 == null ? "—" : m.rsi14.toFixed(0)),
+      el("td", { class: "num" }, el("button", { class: "ghost-btn", onclick: () => testOnBacktest(m.symbol) }, "Test a rule")))),
+    "Try looser conditions or a bigger list.");
+}
+
+$("sc-universe").addEventListener("change", () => { $("sc-custom-wrap").hidden = $("sc-universe").value !== "custom"; });
+$("sc-form").addEventListener("submit", runScreen);
+$("sc-clear").addEventListener("click", () => {
+  for (const input of $("sc-form").querySelectorAll("[data-f]")) input.value = "";
+  $("sc-error").replaceChildren();
+});
 
 // ---------- Wiring ----------
 $("add-form").addEventListener("submit", (e) => { e.preventDefault(); addSymbol($("add-input").value); });

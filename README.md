@@ -62,6 +62,8 @@ Your watchlist is saved in the browser.
 | `GET /api/paper/stats` | Your record: win rate, average win/loss, profit factor, max drawdown, account value vs Nifty 50 by day |
 | `GET /api/backtest/rules` | The rules you can test and their settings |
 | `POST /api/backtest` | Replay your rule: `{symbol, rule, params, start, end, capital, stopLossPct}` |
+| `GET /api/screen/filters` | The conditions you can screen on |
+| `POST /api/screen` | Stocks meeting your conditions, A to Z: `{universe: watchlist\|nifty50\|custom, symbols, filters}` |
 | `PUT /api/paper/limits` | Your guardrails: `{maxTradePct, dailyLossLimit}` |
 | `POST /api/paper/reset` | Start over: `{startCash}` |
 
@@ -80,6 +82,13 @@ threshold), set its numbers and an optional stop-loss, and see how it would have
 holding the stock and against the Nifty 50. Signals are read at the close and traded at the next day's open,
 with slippage and delivery charges. It tests your rule; it doesn't suggest one, and past results don't
 predict future ones.
+
+### Screen
+
+Set conditions such as "volume at least 2× its 20-day average", "within 3% of the 52-week high" or
+"above its 200-day average", and check them against your watchlist, the Nifty 50 or your own list.
+Matching stocks are listed A to Z with the numbers behind each condition; nothing is ranked or scored.
+The Nifty 50 list is written into `backend/screen.py` and can go out of date when NSE rebalances the index.
 
 Run the tests: `.venv\Scripts\python -m pip install -r requirements-dev.txt` then `.venv\Scripts\python -m pytest`.
 

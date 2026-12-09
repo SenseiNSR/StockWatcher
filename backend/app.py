@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import backtest, explain, market, news, paper
+from . import backtest, explain, market, news, paper, screen
 
 app = FastAPI(title="StockWatcher")
 ROOT = Path(__file__).resolve().parent.parent
@@ -220,6 +220,36 @@ def run_backtest(b: BacktestIn):
         raise HTTPException(400, str(e))
     result["symbol"] = sym
     return result
+
+
+# ---------- Screen: facts that match YOUR conditions (listed A-Z, never ranked) ----------
+
+class ScreenIn(BaseModel):
+    universe: str = "watchlist"     # watchlist | nifty50 | custom
+    symbols: list[str] = []         # used for watchlist and custom
+    filters: dict = {}
+
+
+@app.get("/api/screen/filters")
+def screen_filters():
+    return {"filters": {k: {"label": label, "kind": kind} for k, (label, kind) in screen.FILTERS.items()},
+            "universes": {"watchlist": "My watchlist", "nifty50": "Nifty 50 (list may be out of date)",
+                          "custom": "My own list"}}
+
+
+@app.post("/api/screen")
+def run_screen(s: ScreenIn):
+    if s.universe == "nifty50":
+        raw = screen.NIFTY50
+    elif s.universe in ("watchlist", "custom"):
+        raw = s.symbols
+    else:
+        raise HTTPException(400, "Universe must be watchlist, nifty50 or custom")
+    syms = list(dict.fromkeys(_symbol(x) for x in raw if x.strip() and not x.strip().startswith("^")))
+    try:
+        return screen.run(syms, s.filters, screen.fetch_bars)
+    except screen.ScreenError as e:
+        raise HTTPException(400, str(e))
 
 
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
