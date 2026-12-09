@@ -34,6 +34,7 @@
         <button data-view="paper">Paper</button>
         <button data-view="backtest">Backtest</button>
         <button data-view="screen">Screen</button>
+        <button data-view="bots">Bots</button>
       </div>
       <span class="market-pill" id="market-pill"><i></i><span id="market-text">—</span></span>
       <span class="updated" id="updated"></span>
@@ -338,6 +339,94 @@
           <p class="record-note">Listed A to Z. Prices may be delayed; the 52-week range uses daily highs and lows.
             Click a stock to open it, or test a rule on it.</p>
         </section>
+      </div>
+
+      <div id="bots-view" hidden>
+        <section class="hero">
+          <div class="hero-left">
+            <div class="eyebrow">Auto-trading <span class="paper-badge">Paper · no real money</span></div>
+            <h1>Bots</h1>
+          </div>
+        </section>
+        <p class="lede">Each bot follows one fixed rule on its own ₹10,00,000 practice account across the Nifty 50. It reads
+          each day's close, queues orders for the next open, and sets a stop-loss on every buy. Nothing here touches a real
+          broker. Compare them, read their decisions, and judge them against your own pass marks.</p>
+        <div id="bots-status" class="ticket-result"></div>
+
+        <section class="panel">
+          <header class="panel-head"><h2>Side by side</h2></header>
+          <div class="table-wrap"><table class="grid" id="bots-table"></table></div>
+          <p class="record-note">Live figures are since each bot started on paper. Backtest figures replay the same bot code
+            over past prices. Click a bot for details.</p>
+        </section>
+
+        <div id="bot-detail" hidden>
+          <section class="hero bot-hero">
+            <div class="hero-left">
+              <div class="eyebrow" id="bd-rule"></div>
+              <h1 id="bd-name"></h1>
+            </div>
+            <div class="hero-right">
+              <div class="price" id="bd-equity"></div>
+              <div class="chip large" id="bd-return"></div>
+            </div>
+          </section>
+
+          <section class="panel record">
+            <header class="panel-head">
+              <div><div class="eyebrow">Ready for real money?</div><h2>Your scorecard</h2></div>
+            </header>
+            <ul class="scorecard" id="bd-scorecard"></ul>
+            <details class="marks">
+              <summary>Change the pass marks (applies to all bots)</summary>
+              <form id="marks-form" class="ticket-form" autocomplete="off">
+                <label>Days live, at least<input id="m-days" type="number" min="1" step="1" required /></label>
+                <label>Closed trades, at least<input id="m-trades" type="number" min="1" step="1" required /></label>
+                <label>Max drawdown under (%)<input id="m-dd" type="number" min="1" max="100" step="0.5" required /></label>
+                <label>Win-rate gap vs backtest (pts)<input id="m-gap" type="number" min="1" max="100" step="1" required /></label>
+                <label class="check"><input id="m-nifty" type="checkbox" /> Must beat the Nifty 50</label>
+                <div class="bt-run span2"><button type="submit" class="primary-btn">Save pass marks</button></div>
+              </form>
+            </details>
+            <p class="record-note">This measures the bot against the marks you set. Passing is not a recommendation to use
+              real money, and past results don't predict future ones.</p>
+          </section>
+
+          <section class="panel record">
+            <header class="panel-head">
+              <div><div class="eyebrow">Live on paper</div><h2>Account value vs Nifty 50</h2></div>
+              <div class="legend"><span class="key you"></span>Bot <span class="key nifty"></span>Nifty 50, same start</div>
+            </header>
+            <dl class="stats compact" id="bd-live-stats"></dl>
+            <div class="chart-wrap small"><canvas id="bd-live-chart"></canvas></div>
+            <p class="record-note" id="bd-live-note"></p>
+          </section>
+
+          <section class="panel record">
+            <header class="panel-head">
+              <div><div class="eyebrow">Backtest: the same bot code on past prices</div><h2 id="bd-bt-title">Not run yet</h2></div>
+              <div class="bt-run">
+                <select id="bd-years" aria-label="Years"><option value="1">1 year</option><option value="3" selected>3 years</option><option value="5">5 years</option></select>
+                <button type="button" class="primary-btn" id="bd-bt-run">Run backtest</button>
+              </div>
+            </header>
+            <dl class="stats compact" id="bd-bt-stats"></dl>
+            <div class="chart-wrap small" id="bd-bt-wrap" hidden><canvas id="bd-bt-chart"></canvas></div>
+            <p class="record-note" id="bd-bt-note">Takes up to a couple of minutes: it downloads years of prices for 50 stocks.</p>
+          </section>
+
+          <section class="panel">
+            <header class="panel-head"><h2>Holdings</h2></header>
+            <div class="table-wrap"><table class="grid" id="bd-positions"></table></div>
+          </section>
+
+          <section class="panel">
+            <header class="panel-head"><h2>Decision log</h2></header>
+            <div class="table-wrap"><table class="grid" id="bd-decisions"></table></div>
+            <p class="record-note">Every signal the rule gave, including the ones it skipped, with the reason. Read these to
+              learn what the rule actually does.</p>
+          </section>
+        </div>
       </div>
     </section>
   </main>

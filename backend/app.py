@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import backtest, explain, market, news, paper, screen
+from . import backtest, bots, explain, market, news, paper, screen
 
 app = FastAPI(title="StockWatcher")
 ROOT = Path(__file__).resolve().parent.parent
@@ -250,6 +250,67 @@ def run_screen(s: ScreenIn):
         return screen.run(syms, s.filters, screen.fetch_bars)
     except screen.ScreenError as e:
         raise HTTPException(400, str(e))
+
+
+# ---------- Bots: rule-following auto-traders on practice money (PAPER ONLY) ----------
+
+def _bot(bot_id: str) -> tuple[dict, "bots.Bot"]:
+    cfg = bots.load_config()
+    for b in cfg["bots"]:
+        if b["id"] == bot_id:
+            return cfg, bots.Bot(b)
+    raise HTTPException(404, f"No bot '{bot_id}'")
+
+
+@app.get("/api/bots")
+def bots_list():
+    cfg = bots.load_config()
+    out = []
+    for b in cfg["bots"]:
+        s = bots.Bot(b).summary(market.daily_closes)
+        s.pop("curve", None)
+        s["backtest"] = {k: v for k, v in (bots.saved_backtest(b["id"]) or {}).items() if k != "curve"} or None
+        out.append(s)
+    return {"bots": out, "scorecard": cfg["scorecard"], "universe": cfg.get("universe", "nifty50")}
+
+
+@app.get("/api/bots/{bot_id}")
+def bot_detail(bot_id: str):
+    cfg, bot = _bot(bot_id)
+    s = bot.summary(market.daily_closes)
+    bt = bots.saved_backtest(bot_id)
+    s["backtest"] = bt
+    s["decisions"] = bot.decisions(limit=150)
+    s["openOrders"] = bot.book.orders("open")
+    s["scorecardItems"] = bots.scorecard(s, bt, cfg["scorecard"], bot.book._today())
+    return s
+
+
+@app.post("/api/bots/{bot_id}/backtest")
+def bot_backtest(bot_id: str, years: int = Query(3, ge=1, le=10)):
+    cfg, bot = _bot(bot_id)
+    try:
+        return bots.backtest_bot(cfg, bot.cfg, years)
+    except backtest.BacktestError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(502, f"Price history unavailable: {e}")
+
+
+class MarksIn(BaseModel):
+    minDays: int = Field(ge=1, le=3650)
+    minTrades: int = Field(ge=1, le=10000)
+    beatNifty: bool = True
+    maxDrawdownPct: float = Field(gt=0, le=100)
+    maxWinRateGap: float = Field(gt=0, le=100)
+
+
+@app.put("/api/bots/scorecard")
+def bots_scorecard(m: MarksIn):
+    cfg = bots.load_config()
+    cfg["scorecard"] = m.model_dump()
+    bots.save_config(cfg)
+    return cfg["scorecard"]
 
 
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")

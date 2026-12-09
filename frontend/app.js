@@ -417,16 +417,18 @@ function setView(view) {
   $("paper-view").hidden = view !== "paper";
   $("backtest-view").hidden = view !== "backtest";
   $("screen-view").hidden = view !== "screen";
+  $("bots-view").hidden = view !== "bots";
   $("detail-body").hidden = !watch || !state.selected;
   $("empty").hidden = !watch || !!state.selected;
   document.querySelector(".stage").scrollTop = 0;
   // On narrow screens the watchlist sits above the stage, so bring the chosen view itself into sight.
-  const target = { watch: "detail-body", paper: "paper-view", backtest: "backtest-view", screen: "screen-view" }[view];
+  const target = { watch: "detail-body", paper: "paper-view", backtest: "backtest-view", screen: "screen-view", bots: "bots-view" }[view];
   if (window.innerWidth < 820) $(target).scrollIntoView({ block: "start" });
   else window.scrollTo(0, 0);
   if (watch && state.selected && state.detailFor !== state.selected) select(state.selected, { scroll: false });
   if (view === "paper") loadPaper();
   if (view === "backtest") openBacktest();
+  if (view === "bots") loadBots();
 }
 
 function heldText(sym) {
@@ -891,6 +893,203 @@ $("sc-form").addEventListener("submit", runScreen);
 $("sc-clear").addEventListener("click", () => {
   for (const input of $("sc-form").querySelectorAll("[data-f]")) input.value = "";
   $("sc-error").replaceChildren();
+});
+
+// ---------- Bots: rule-following auto-traders on practice money ----------
+const botState = { selected: null, liveChart: null, btChart: null, marks: null };
+const pct2 = (n) => (n == null ? "—" : `${sign(n)}${Math.abs(n).toFixed(2)}%`);
+const shortDay = (d) => (d ? new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—");
+
+function lineChart(holder, canvas, labels, series) {
+  botState[holder]?.destroy();
+  botState[holder] = new Chart($(canvas), {
+    type: "line",
+    data: { labels, datasets: series.map((s) => ({
+      label: s.label, data: s.data, borderColor: s.color, borderWidth: s.dash ? 1.3 : 1.8, borderDash: s.dash || [],
+      pointRadius: labels.length < 20 ? 3 : 0, pointBackgroundColor: s.color, tension: 0.15, spanGaps: true })) },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: { duration: 400 },
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: { backgroundColor: "rgba(0,0,0,0.92)", borderColor: "rgba(255,255,255,0.16)", borderWidth: 1, padding: 12,
+          titleColor: "#6a6a67", bodyColor: "#f4f4f2", bodyFont: { family: "Manrope", size: 12 },
+          callbacks: { label: (c) => `${c.dataset.label}: ${c.parsed.y == null ? "—" : rupees(c.parsed.y)}` } },
+      },
+      scales: {
+        x: { ticks: { color: "#6a6a67", maxRotation: 0, autoSkipPadding: 24, maxTicksLimit: 6, font: { family: "Manrope", size: 11 } },
+             grid: { display: false }, border: { color: "rgba(255,255,255,0.07)" } },
+        y: { position: "right", ticks: { color: "#6a6a67", font: { family: "Manrope", size: 11 },
+               callback: (v) => `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 0 })}` },
+             grid: { color: "rgba(255,255,255,0.05)" }, border: { display: false } },
+      },
+    },
+  });
+}
+
+function statTiles(id, items) {
+  $(id).replaceChildren(...items.map(([k, v, cls = ""]) => el("div", {}, el("dt", {}, k), el("dd", { class: cls }, v))));
+}
+
+async function loadBots() {
+  try {
+    const r = await api("/api/bots");
+    botState.marks = r.scorecard;
+    renderBotsTable(r.bots);
+    renderRunnerStatus(r.bots);
+    if (!botState.selected && r.bots.length) botState.selected = r.bots[0].id;
+    if (botState.selected) loadBot(botState.selected);
+  } catch (e) {
+    $("bots-status").replaceChildren(el("p", { class: "error" }, e.message));
+  }
+}
+
+function renderRunnerStatus(list) {
+  const last = list.map((b) => b.lastScan).filter(Boolean).sort().pop();
+  const msg = last
+    ? `Last close scan: ${shortDay(last)}. The runner reads each close at 15:40 and acts at the next open.`
+    : "The bots haven't run yet. Their first scan happens after the next market close (15:40), and their first trades at the following open.";
+  $("bots-status").replaceChildren(el("p", {}, msg));
+}
+
+function renderBotsTable(list) {
+  table("bots-table",
+    [["Bot"], ["Rule"], ["Value", "num"], ["Return", "num"], ["Nifty", "num"], ["Max drop", "num"], ["Trades", "num"],
+     ["Win rate", "num"], ["Holding", "num"], ["Backtest return", "num"], ["Backtest vs Nifty", "num"]],
+    list.map((b) => el("tr", { class: `clickable ${b.id === botState.selected ? "active" : ""}`, onclick: () => { botState.selected = b.id; loadBots(); } },
+      el("td", {}, el("strong", {}, b.name)),
+      el("td", { class: "muted" }, b.ruleName),
+      el("td", { class: "num" }, rupees(b.equity)),
+      el("td", { class: `num ${dir(b.returnPct)}` }, pct2(b.returnPct)),
+      el("td", { class: `num ${b.niftyPct == null ? "" : dir(b.niftyPct)}` }, pct2(b.niftyPct)),
+      el("td", { class: "num" }, b.maxDrawdownPct == null ? "—" : `${b.maxDrawdownPct.toFixed(1)}%`),
+      el("td", { class: "num" }, String(b.trades.closedTrades)),
+      el("td", { class: "num" }, b.trades.winRatePct == null ? "—" : `${b.trades.winRatePct.toFixed(0)}%`),
+      el("td", { class: "num" }, `${b.positions.length} / ${b.maxPositions}`),
+      el("td", { class: `num ${b.backtest ? dir(b.backtest.returnPct) : ""}` }, b.backtest ? `${pct2(b.backtest.returnPct)} · ${b.backtest.years}y` : "not run"),
+      el("td", { class: "num" }, b.backtest?.niftyPct == null ? "—" : pct2(b.backtest.returnPct - b.backtest.niftyPct)))),
+    "No bots configured.");
+}
+
+async function loadBot(id) {
+  try {
+    const b = await api(`/api/bots/${id}`);
+    if (id !== botState.selected) return;
+    renderBot(b);
+  } catch (e) {
+    $("bots-status").replaceChildren(el("p", { class: "error" }, e.message));
+  }
+}
+
+function renderBot(b) {
+  $("bot-detail").hidden = false;
+  const p = b.params;
+  $("bd-rule").textContent = `${b.ruleName} · ${Object.entries(p).map(([k, v]) => `${PARAM_LABELS[k] || k} ${v}`).join(" · ")} · stop-loss ${b.stopLossPct}% · max ${b.maxPositions} stocks`;
+  $("bd-name").textContent = b.name;
+  $("bd-equity").replaceChildren(el("span", { class: "rupee" }, "₹"), fmt(b.equity));
+  const ret = $("bd-return");
+  ret.className = `chip large ${dir(b.returnPct)}`;
+  ret.textContent = `${pct2(b.returnPct)} since ${shortDay(b.started)}`;
+
+  $("bd-scorecard").replaceChildren(...b.scorecardItems.map((it) =>
+    el("li", { class: it.status.replace(" ", "-") },
+      el("span", { class: "mark" }, it.status === "pass" || it.status === "on track" ? "✓" : it.status === "fail" ? "✕" : "…"),
+      el("span", { class: "what" }, it.check),
+      el("span", { class: "val" }, it.value),
+      el("span", { class: "st" }, it.status))));
+  const m = botState.marks;
+  if (m) {
+    $("m-days").value = m.minDays; $("m-trades").value = m.minTrades; $("m-dd").value = m.maxDrawdownPct;
+    $("m-gap").value = m.maxWinRateGap; $("m-nifty").checked = !!m.beatNifty;
+  }
+
+  const t = b.trades;
+  statTiles("bd-live-stats", [
+    ["Return", pct2(b.returnPct), dir(b.returnPct)], ["Nifty 50", pct2(b.niftyPct), b.niftyPct == null ? "" : dir(b.niftyPct)],
+    ["Closed trades", String(t.closedTrades)], ["Win rate", t.winRatePct == null ? "—" : `${t.winRatePct.toFixed(1)}%`],
+    ["Average per trade", t.avgPerTrade == null ? "—" : signedRupees(t.avgPerTrade), t.avgPerTrade == null ? "" : dir(t.avgPerTrade)],
+    ["Max drawdown", b.maxDrawdownPct == null ? "—" : `${b.maxDrawdownPct.toFixed(1)}%`],
+    ["Charges paid", rupees(t.chargesPaid)], ["Waiting for open", String(b.queued)]]);
+  const pts = b.curve?.points || [];
+  lineChart("liveChart", "bd-live-chart", pts.map((x) => x.d), [
+    { label: "Bot", data: pts.map((x) => x.equity), color: "#f4f4f2" },
+    { label: "Nifty 50", data: pts.map((x) => x.benchmark ?? null), color: "#6a6a67", dash: [5, 4] }]);
+  $("bd-live-note").textContent = b.curveError ? `Chart unavailable: ${b.curveError}`
+    : pts.length < 2 ? "The chart fills in one point per trading day once the bot is running." : "";
+
+  renderBotBacktest(b.backtest);
+
+  table("bd-positions",
+    [["Stock"], ["Qty", "num"], ["Avg price", "num"], ["Last price", "num"], ["Value", "num"], ["P&L", "num"]],
+    b.positions.map((x) => el("tr", {},
+      el("td", {}, el("button", { class: "link-btn", onclick: () => addSymbol(x.symbol) }, short(x.symbol))),
+      el("td", { class: "num" }, x.qty.toLocaleString("en-IN")), el("td", { class: "num" }, fmt(x.avgPrice)),
+      el("td", { class: "num" }, fmt(x.ltp)), el("td", { class: "num" }, fmt(x.value)), pnlCell(x.unrealisedPnl))),
+    "Not holding anything right now.");
+
+  table("bd-decisions",
+    [["Close of"], ["Stock"], ["Action"], ["Why"], ["Status"], ["What happened"]],
+    b.decisions.map((d) => el("tr", {},
+      el("td", {}, shortDay(d.session)),
+      el("td", {}, short(d.symbol)),
+      el("td", { class: d.action === "BUY" ? "up" : "down" }, d.action),
+      el("td", { class: "note-cell" }, d.reason),
+      el("td", {}, el("span", { class: `ostatus ${d.status === "placed" ? "filled" : d.status === "rejected" ? "rejected" : "cancelled"}` }, d.status)),
+      el("td", { class: "muted" }, d.detail || (d.status === "queued" ? "Will be placed at the next open" : "")))),
+    "No decisions yet. The first ones appear after the bot's first close scan.");
+}
+
+function renderBotBacktest(bt) {
+  if (!bt) {
+    $("bd-bt-title").textContent = "Not run yet";
+    $("bd-bt-stats").replaceChildren();
+    $("bd-bt-wrap").hidden = true;
+    return;
+  }
+  const t = bt.trades;
+  $("bd-bt-title").textContent = `${shortDay(bt.from)} – ${shortDay(bt.to)}: ${pct2(bt.returnPct)} vs Nifty ${pct2(bt.niftyPct)}`;
+  statTiles("bd-bt-stats", [
+    ["Return", pct2(bt.returnPct), dir(bt.returnPct)], ["Nifty 50", pct2(bt.niftyPct), bt.niftyPct == null ? "" : dir(bt.niftyPct)],
+    ["Closed trades", String(t.closedTrades)], ["Win rate", t.winRatePct == null ? "—" : `${t.winRatePct.toFixed(1)}%`],
+    ["Average per trade", t.avgPerTrade == null ? "—" : signedRupees(t.avgPerTrade), t.avgPerTrade == null ? "" : dir(t.avgPerTrade)],
+    ["Max drawdown", `${bt.maxDrawdownPct.toFixed(1)}%`], ["Profit factor", t.profitFactor == null ? "—" : t.profitFactor.toFixed(2)],
+    ["Charges paid", rupees(t.chargesPaid)]]);
+  $("bd-bt-wrap").hidden = false;
+  lineChart("btChart", "bd-bt-chart", bt.curve.map((x) => x.d), [
+    { label: "Bot", data: bt.curve.map((x) => x.equity), color: "#f4f4f2" },
+    { label: "Nifty 50", data: bt.curve.map((x) => x.benchmark ?? null), color: "#6a6a67", dash: [5, 4] }]);
+  $("bd-bt-note").textContent = `Run ${new Date(bt.ranAt).toLocaleString("en-IN")}. Same code as the live bot, with slippage and charges; ` +
+    "orders fill at each day's open and stop-losses at the stop price (or the open, if it gaps below).";
+}
+
+$("bd-bt-run").addEventListener("click", async () => {
+  const btn = $("bd-bt-run");
+  const id = botState.selected;
+  btn.disabled = true;
+  btn.textContent = "Replaying…";
+  $("bd-bt-note").textContent = "Downloading prices for 50 stocks and replaying every day. This can take a couple of minutes.";
+  try {
+    const bt = await api(`/api/bots/${id}/backtest?years=${$("bd-years").value}`, { method: "POST" });
+    if (id === botState.selected) renderBotBacktest(bt);
+    loadBots();
+  } catch (e) {
+    $("bd-bt-note").textContent = e.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Run backtest";
+  }
+});
+
+$("marks-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/api/bots/scorecard", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+      minDays: parseInt($("m-days").value, 10), minTrades: parseInt($("m-trades").value, 10),
+      maxDrawdownPct: parseFloat($("m-dd").value), maxWinRateGap: parseFloat($("m-gap").value), beatNifty: $("m-nifty").checked }) });
+    loadBots();
+  } catch (err) {
+    $("bots-status").replaceChildren(el("p", { class: "error" }, err.message));
+  }
 });
 
 // ---------- Wiring ----------

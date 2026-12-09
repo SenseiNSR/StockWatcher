@@ -97,3 +97,18 @@ Run the tests: `.venv\Scripts\python -m pip install -r requirements-dev.txt` the
 - Auto-flag big movers (for example ±3%) and pre-generate their explanations
 - Hindi and regional-language explanations
 - An MCP server so you can ask Claude "what happened with my watchlist today?"
+
+## Bots (paper auto-trading)
+
+Three bots (crossover, breakout, RSI), each following one fixed rule on its own ₹10,00,000 practice account across the
+Nifty 50. **Paper only: nothing connects to a broker.**
+
+- 15:40: each bot reads the day's close and queues buys/sells for the next open, writing the reason for every decision.
+- 09:30: queued orders fill as paper market orders, and every buy gets a stop-loss (8% by default).
+- Every 5 minutes until 15:30: stop-losses are checked.
+- Windows Task Scheduler runs `run_bots.cmd` at 09:00 Mon–Fri (task "StockWatcher paper bots"). The laptop must be on
+  and awake until ~15:45. A late start catches up, and each step runs once per day. Log: `data/bots/runner.log`.
+- Settings are in `data/bots/config.json` (rules, stop-loss, max positions, pass marks).
+- The Bots tab compares live results with a backtest of the same bot code and a "ready for real money?" scorecard
+  against your own pass marks. It is a measurement, not a recommendation.
+- Manual run: `python -m backend.bots scan` (scan the latest close) or `python -m backend.bots day` (a full day).

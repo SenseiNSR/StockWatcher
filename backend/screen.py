@@ -147,7 +147,7 @@ def fetch_bars(symbols: list[str]) -> dict[str, list[dict]]:
             try:
                 sub = df[sym] if len(todo) > 1 else df.droplevel(0, axis=1) if df.columns.nlevels > 1 else df
                 sub = sub.dropna(subset=["Close"])
-                bars = [{"d": idx.strftime("%Y-%m-%d"), "c": float(r["Close"]), "h": float(r["High"]),
+                bars = [{"d": idx.strftime("%Y-%m-%d"), "o": float(r["Open"]), "c": float(r["Close"]), "h": float(r["High"]),
                          "l": float(r["Low"]), "v": float(r["Volume"] or 0)} for idx, r in sub.iterrows()]
             except (KeyError, ValueError):
                 bars = []
