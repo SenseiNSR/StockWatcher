@@ -108,6 +108,8 @@ Nifty 50. **Paper only: nothing connects to a broker.**
 - Every 5 minutes until 15:30: stop-losses are checked.
 - Windows Task Scheduler runs `run_bots.cmd` at 09:00 Mon–Fri (task "StockWatcher paper bots"). The laptop must be on
   and awake until ~15:45. A late start catches up, and each step runs once per day. Log: `data/bots/runner.log`.
+- The app itself starts hidden at Windows log-on (task "StockWatcher app server", `run_server.pyw`), so
+  http://localhost:8000 is always up. Log: `data/server.log`.
 - Settings are in `data/bots/config.json` (rules, stop-loss, max positions, pass marks).
 - The Bots tab compares live results with a backtest of the same bot code and a "ready for real money?" scorecard
   against your own pass marks. It is a measurement, not a recommendation.
