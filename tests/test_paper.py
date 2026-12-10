@@ -272,3 +272,22 @@ def test_equity_curve_adds_today_without_bar(env):
     curve = book.equity_curve(lambda s, start: [])
     assert [p["d"] for p in curve["points"]] == ["2026-12-07"]
     assert curve["points"][0]["equity"] == 1_000_000 and curve["points"][0]["benchmark"] is None
+
+
+def test_quote_skips_bar_without_close(monkeypatch):
+    import pandas as pd
+    from backend import market
+    idx = pd.to_datetime(["2026-12-08", "2026-12-09", "2026-12-10"])
+    hist = pd.DataFrame({"Open": [1, 2, 3.0], "High": [1, 2, 3.0], "Low": [1, 2, 3.0],
+                         "Close": [100.0, 110.0, float("nan")], "Volume": [1, 1, 1]}, index=idx)
+
+    class T:
+        def __init__(self, s): pass
+        def history(self, **kw): return hist
+
+    monkeypatch.setattr(market.yf, "Ticker", T)
+    monkeypatch.setattr(market, "company_name", lambda s: s)
+    market._quote_cache.clear()
+    q = market.get_quote("ZZZ.NS")
+    market._quote_cache.clear()
+    assert q["price"] == 110.0 and q["asOf"] == "2026-12-09"

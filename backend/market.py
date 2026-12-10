@@ -52,6 +52,7 @@ def get_quote(symbol: str) -> dict:
         return cached[1]
 
     hist = yf.Ticker(symbol).history(period="1mo", interval="1d", auto_adjust=False)
+    hist = hist.dropna(subset=["Close"])  # Yahoo sometimes publishes a day's bar before its close
     if hist.empty:
         raise LookupError(f"No data for {symbol}")
 
@@ -110,7 +111,7 @@ def daily_closes(symbol: str, start: str) -> list[tuple[str, float]]:
     if cached and time.time() - cached[0] < _CLOSES_TTL:
         return cached[1]
     hist = yf.Ticker(symbol).history(start=start, interval="1d")
-    rows = [(idx.strftime("%Y-%m-%d"), round(float(c), 2)) for idx, c in hist["Close"].items()]
+    rows = [(idx.strftime("%Y-%m-%d"), round(float(c), 2)) for idx, c in hist["Close"].items() if c == c]  # skip NaN
     _closes_cache[key] = (time.time(), rows)
     return rows
 

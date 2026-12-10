@@ -110,7 +110,10 @@ def is_market_open(now: datetime) -> bool:
 
 def _default_price(symbol: str) -> float:
     from . import market
-    return float(market.get_quote(symbol)["price"])
+    price = float(market.get_quote(symbol)["price"])
+    if price != price or price <= 0:  # NaN or nonsense: never trade or value on it
+        raise LookupError(f"No valid price for {symbol} right now")
+    return price
 
 
 def _now() -> datetime:
