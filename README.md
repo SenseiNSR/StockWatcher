@@ -106,7 +106,7 @@ Nifty 50. **Paper only: nothing connects to a broker.**
 - 15:40: each bot reads the day's close and queues buys/sells for the next open, writing the reason for every decision.
 - 09:30: queued orders fill as paper market orders, and every buy gets a stop-loss (8% by default).
 - Every 5 minutes until 15:30: stop-losses are checked.
-- Windows Task Scheduler runs `run_bots.cmd` at 09:00 Mon–Fri (task "StockWatcher paper bots"). The laptop must be on
+- Windows Task Scheduler runs `run_bots.pyw` (hidden, via pythonw) at 09:00 Mon–Fri (task "StockWatcher paper bots"). The laptop must be on
   and awake until ~15:45. A late start catches up, and each step runs once per day. Log: `data/bots/runner.log`.
 - The app itself starts hidden at Windows log-on (task "StockWatcher app server", `run_server.pyw`), so
   http://localhost:8000 is always up. Log: `data/server.log`.
