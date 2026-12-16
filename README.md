@@ -114,3 +114,9 @@ Nifty 50. **Paper only: nothing connects to a broker.**
 - The Bots tab compares live results with a backtest of the same bot code and a "ready for real money?" scorecard
   against your own pass marks. It is a measurement, not a recommendation.
 - Manual run: `python -m backend.bots scan` (scan the latest close) or `python -m backend.bots day` (a full day).
+
+## License
+
+Copyright (c) 2026 Nahar Singh Rana. All rights reserved.
+
+This code is public so it can be read and reviewed. You may not copy, modify, redistribute or use it, in whole or in part, without written permission.
