@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import backtest, bots, explain, market, news, paper, screen
+from . import backtest, bots, explain, market, news, newsdb, paper, screen
 
 app = FastAPI(title="StockWatcher")
 ROOT = Path(__file__).resolve().parent.parent
@@ -271,7 +271,8 @@ def bots_list():
         s.pop("curve", None)
         s["backtest"] = {k: v for k, v in (bots.saved_backtest(b["id"]) or {}).items() if k != "curve"} or None
         out.append(s)
-    return {"bots": out, "scorecard": cfg["scorecard"], "universe": cfg.get("universe", "nifty50")}
+    return {"bots": out, "scorecard": cfg["scorecard"], "universe": cfg.get("universe", "nifty50"),
+            "newsArchive": newsdb.stats()}
 
 
 @app.get("/api/bots/{bot_id}")

@@ -115,6 +115,21 @@ Nifty 50. **Paper only: nothing connects to a broker.**
   against your own pass marks. It is a measurement, not a recommendation.
 - Manual run: `python -m backend.bots scan` (scan the latest close) or `python -m backend.bots day` (a full day).
 
+### Bot #4: the ML bot
+
+Instead of a hand-written rule, a machine-learning model (`backend/ml.py`, scikit-learn) scores every
+Nifty 50 stock each evening: "what's the chance this stock beats the typical Nifty 50 stock over the next
+10 trading days, starting from tomorrow's open?" It uses 17 price and volume features (returns, distance
+from moving averages, RSI, volatility, volume surge, distance from the 1-year high and low, and
+market-wide trend and breadth). The bot holds the top 5, sells a stock once it drops below #10 in the ranking
+(after at least 14 days) or hits its 8% stop-loss, and is retrained monthly.
+
+- `python -m backend.bots evaluate-ml`: train on 2013–2022, choose settings on 2023, test on 2024 onward.
+  Results go to `data/bots/ml_report.json` and show in the Bots tab. See `docs/ml-bot-results.md`.
+- `python -m backend.bots train-ml`: retrain the live model now.
+- News sentiment is not used yet. Free news has no history, so `backend/newsdb.py` saves the Nifty 50's
+  headlines after every close (`data/news.db`, or `python -m backend.bots news`) to build one.
+
 ## License
 
 Copyright (c) 2026 Nahar Singh Rana. All rights reserved.

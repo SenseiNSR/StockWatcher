@@ -133,7 +133,7 @@ def test_scorecard_statuses():
 
 def test_config_created_with_three_bots(tmp_path):
     c = bots.load_config(tmp_path / "config.json")
-    assert [b["id"] for b in c["bots"]] == ["crossover", "breakout", "rsi"]
+    assert [b["id"] for b in c["bots"]] == ["crossover", "breakout", "rsi", "ml"]
     assert (tmp_path / "config.json").exists()
 
 
@@ -145,7 +145,7 @@ def test_bots_api(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module.market, "daily_closes", lambda s, start: [])
     c = TestClient(app_module.app)
     r = c.get("/api/bots").json()
-    assert [b["id"] for b in r["bots"]] == ["crossover", "breakout", "rsi"]
+    assert [b["id"] for b in r["bots"]] == ["crossover", "breakout", "rsi", "ml"]
     assert r["bots"][0]["equity"] == 1_000_000 and r["bots"][0]["backtest"] is None
     d = c.get("/api/bots/rsi").json()
     assert d["decisions"] == [] and len(d["scorecardItems"]) == 5

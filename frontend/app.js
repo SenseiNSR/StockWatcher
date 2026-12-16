@@ -704,7 +704,9 @@ setInterval(() => { if (state.view === "paper") loadPaper(); }, REFRESH_MS);
 
 // ---------- Time machine (phase 4) ----------
 const PARAM_LABELS = { fast: "Fast average (days)", slow: "Slow average (days)", entry: "N: high of last N days",
-  exit: "M: low of last M days", period: "RSI period (days)", buyBelow: "Buy when RSI below", sellAbove: "Sell when RSI above" };
+  exit: "M: low of last M days", period: "RSI period (days)", buyBelow: "Buy when RSI below", sellAbove: "Sell when RSI above",
+  kind: "Model", horizon: "Looks ahead (days)", topN: "Buys from top", buyAbove: "Buy if chance ≥", sellBelow: "Sell if chance <",
+  exitRank: "Sell when ranked below #", minHoldDays: "Min hold (days)" };
 let btRules = null;
 let btChart = null;
 
@@ -936,7 +938,7 @@ async function loadBots() {
     const r = await api("/api/bots");
     botState.marks = r.scorecard;
     renderBotsTable(r.bots);
-    renderRunnerStatus(r.bots);
+    renderRunnerStatus(r.bots, r.newsArchive);
     if (!botState.selected && r.bots.length) botState.selected = r.bots[0].id;
     if (botState.selected) loadBot(botState.selected);
   } catch (e) {
@@ -944,12 +946,15 @@ async function loadBots() {
   }
 }
 
-function renderRunnerStatus(list) {
+function renderRunnerStatus(list, news) {
   const last = list.map((b) => b.lastScan).filter(Boolean).sort().pop();
   const msg = last
     ? `Last close scan: ${shortDay(last)}. The runner reads each close at 15:40 and acts at the next open.`
     : "The bots haven't run yet. Their first scan happens after the next market close (15:40), and their first trades at the following open.";
-  $("bots-status").replaceChildren(el("p", {}, msg));
+  const archive = news?.total
+    ? ` News archive: ${news.total.toLocaleString("en-IN")} headlines for ${news.stocks} stocks, collected over ${news.days} day${news.days === 1 ? "" : "s"} since ${shortDay(news.since)}.`
+    : " News archive: collection starts after the next close.";
+  $("bots-status").replaceChildren(el("p", {}, msg + archive));
 }
 
 function renderBotsTable(list) {
@@ -1018,6 +1023,7 @@ function renderBot(b) {
     : pts.length < 2 ? "The chart fills in one point per trading day once the bot is running." : "";
 
   renderBotBacktest(b.backtest);
+  renderModel(b.model);
 
   table("bd-positions",
     [["Stock"], ["Qty", "num"], ["Avg price", "num"], ["Last price", "num"], ["Value", "num"], ["P&L", "num"]],
@@ -1037,6 +1043,37 @@ function renderBot(b) {
       el("td", {}, el("span", { class: `ostatus ${d.status === "placed" ? "filled" : d.status === "rejected" ? "rejected" : "cancelled"}` }, d.status)),
       el("td", { class: "muted" }, d.detail || (d.status === "queued" ? "Will be placed at the next open" : "")))),
     "No decisions yet. The first ones appear after the bot's first close scan.");
+}
+
+function renderModel(m) {
+  $("bd-model").hidden = !m;
+  if (!m) return;
+  const rep = m.report;
+  const t = rep?.test;
+  const kind = (k) => (k === "gbm" ? "gradient-boosted trees" : "logistic regression");
+  $("bd-model-title").textContent = t
+    ? `Unseen years ${shortDay(t.from)} – ${shortDay(t.to)}: ${pct2(t.bot.returnPct)} vs Nifty ${pct2(t.bot.niftyPct)}`
+    : "Not evaluated yet";
+  statTiles("bd-model-stats", t ? [
+    ["Model", kind(rep.chosen.kind)],
+    ["AUC (0.5 = coin toss)", t.model.auc?.toFixed(3) ?? "—"],
+    ["Right on direction", t.model.accuracy == null ? "—" : `${(t.model.accuracy * 100).toFixed(1)}%`],
+    ["Top 5 picks, avg 10-day move", t.model.topNFwdPct == null ? "—" : pct2(t.model.topNFwdPct)],
+    ["Average stock, same days", t.model.allFwdPct == null ? "—" : pct2(t.model.allFwdPct)],
+    ["Days top 5 beat the average", t.model.topBeatsAllPct == null ? "—" : `${t.model.topBeatsAllPct.toFixed(0)}%`],
+    ["Bot max drawdown", `${t.bot.maxDrawdownPct.toFixed(1)}%`],
+    ["Bot closed trades", String(t.trades.closedTrades)]] : []);
+  const rb = m.robustness || [];
+  const robustText = rb.length
+    ? `Started on ${rb.length} different dates in 2024, it beat the Nifty ${rb.filter((r) => r.bot > r.nifty).length} of ${rb.length} times ` +
+      `(results from ${pct2(Math.min(...rb.map((r) => r.bot)))} to ${pct2(Math.max(...rb.map((r) => r.bot)))}). `
+    : "";
+  const live = m.through ? `The live model was trained on ${m.rows.toLocaleString("en-IN")} stock-days through ${shortDay(m.through)} and is retrained monthly. ` : "";
+  $("bd-model-note").textContent = robustText + live + (t
+    ? `Trained on ${rep.trainFrom.slice(0, 4)}–${+rep.validation.from.slice(0, 4) - 1}, settings chosen on ${rep.validation.from.slice(0, 4)}, then tested on later years it never trained on. ` +
+      "Caution: the test years were looked at twice (the first design was fixed after it failed), and moving the start date changes the result a lot, so treat this as weak evidence. Live paper results are the real test. " +
+      "It uses price and volume only; news sentiment is added once enough headlines are collected."
+    : "Run the evaluation (python -m backend.bots evaluate-ml) to see how it does on years it never saw.");
 }
 
 function renderBotBacktest(bt) {

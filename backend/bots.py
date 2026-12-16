@@ -38,6 +38,11 @@ DEFAULT_CONFIG = {
          "stopLossPct": 8, "maxPositions": 5, "capital": 1_000_000, "dailyLossLimitPct": 5},
         {"id": "rsi", "name": "RSI bot", "rule": "rsi", "params": {"period": 14, "buyBelow": 30, "sellAbove": 70},
          "stopLossPct": 8, "maxPositions": 5, "capital": 1_000_000, "dailyLossLimitPct": 5},
+        # Bot #4: a machine-learning model (backend/ml.py) instead of a hand-written rule.
+        {"id": "ml", "name": "ML bot", "rule": "ml",
+         "params": {"kind": "gbm", "horizon": 10, "topN": 5, "buyAbove": 0.52, "sellBelow": 0.45,
+                    "exitRank": 10, "minHoldDays": 14},  # chosen on the 2023 validation year
+         "stopLossPct": 8, "maxPositions": 5, "capital": 1_000_000, "dailyLossLimitPct": 5},
     ],
     # Your pass marks for "ready for real money?". A measurement, not a recommendation.
     "scorecard": {"minDays": 90, "minTrades": 30, "beatNifty": True, "maxDrawdownPct": 15, "maxWinRateGap": 15},
@@ -66,6 +71,11 @@ def load_config(path: Path | None = None) -> dict:
     if path.exists():
         cfg = json.loads(path.read_text(encoding="utf-8"))
         cfg.setdefault("scorecard", DEFAULT_CONFIG["scorecard"])
+        have = {b["id"] for b in cfg["bots"]} | set(cfg.get("removedBots", []))
+        new = [b for b in DEFAULT_CONFIG["bots"] if b["id"] not in have]
+        if new:  # bots added in a later version join automatically (list an id in "removedBots" to opt out)
+            cfg["bots"] += json.loads(json.dumps(new))
+            save_config(cfg, path)
         return cfg
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(DEFAULT_CONFIG, indent=2), encoding="utf-8")
@@ -113,6 +123,27 @@ def rule_events(rule: str, params: dict, bars: list[dict]) -> dict[str, tuple[st
                    else f"RSI({p['period']}) rose to {r[i]:.1f}, above {p['sellAbove']}")
         out[bars[i]["d"]] = (act, why)
     return out
+
+
+def rule_name(rule: str) -> str:
+    return "Machine-learning model" if rule == "ml" else backtest.RULES[rule]["name"]
+
+
+def warmup_days(cfg: dict) -> int:
+    from . import ml
+    if cfg["rule"] == "ml":
+        return 365 * ml.WARMUP_YEARS
+    return int(backtest.lookback(cfg["rule"], cfg["params"]) * 1.6) + 15
+
+
+def bot_events(cfg: dict, data: dict[str, list[dict]], model: dict | None = None,
+               since: str | None = None) -> dict[str, dict[str, tuple]]:
+    """{symbol: {date: (BUY|SELL, reason[, score])}} for a bot, whatever its kind."""
+    if cfg["rule"] == "ml":
+        from . import ml
+        model = model or ml.live_model(list(data), cfg["params"], history)
+        return ml.events(model, cfg["params"], data, since=since)
+    return {s: rule_events(cfg["rule"], cfg["params"], b) for s, b in data.items() if b}
 
 
 # ---- one bot ------------------------------------------------------------------------------
@@ -182,12 +213,23 @@ class Bot:
             return
         held = self.holdings()
         sells = {s: e for s, e in events.items() if e and e[0] == "SELL" and s in held}
-        for sym, (_, why) in sorted(sells.items()):
-            self._decide(session, sym, "SELL", why, "queued")
+        min_hold = self.cfg["params"].get("minHoldDays") if self.cfg["rule"] == "ml" else None
+        if min_hold and sells:  # model exits wait for the minimum holding time (stop-losses don't)
+            bought = {}
+            for f in self.book.fills():
+                if f["side"] == "BUY":
+                    bought[f["symbol"]] = max(bought.get(f["symbol"], ""), f["ts"][:10])
+            sells = {s: e for s, e in sells.items()
+                     if s not in bought or (date.fromisoformat(session) - date.fromisoformat(bought[s])).days >= min_hold}
+        for sym, e in sorted(sells.items()):
+            self._decide(session, sym, "SELL", e[1], "queued")
         free = self.cfg["maxPositions"] - (len(held) - len(sells))
-        # Ties are broken A to Z: simple and fixed, so the same data always gives the same trades.
-        buys = sorted((s, e) for s, e in events.items() if e and e[0] == "BUY" and s not in held)
-        for n, (sym, (_, why)) in enumerate(buys):
+        # Highest model score first when there is one; otherwise (and for ties) A to Z, so the same
+        # data always gives the same trades.
+        buys = sorted(((s, e) for s, e in events.items() if e and e[0] == "BUY" and s not in held),
+                      key=lambda x: (-(x[1][2] if len(x[1]) > 2 else 0), x[0]))
+        for n, (sym, e) in enumerate(buys):
+            why = e[1]
             if n < free:
                 self._decide(session, sym, "BUY", why, "queued")
             else:
@@ -249,12 +291,15 @@ class Bot:
         p = self.book.portfolio()
         t = self.book.trade_stats()
         out = {"id": self.id, "name": self.cfg["name"], "rule": self.cfg["rule"],
-               "ruleName": backtest.RULES[self.cfg["rule"]]["name"], "params": self.cfg["params"],
+               "ruleName": rule_name(self.cfg["rule"]), "params": self.cfg["params"],
                "stopLossPct": self.cfg["stopLossPct"], "maxPositions": self.cfg["maxPositions"],
                "started": self.meta("started"), "lastScan": self.meta("last_scan"), "lastOpen": self.meta("last_open"),
                "equity": p["equity"], "startCash": p["startCash"],
                "returnPct": round((p["equity"] - p["startCash"]) / p["startCash"] * 100, 2),
                "positions": p["positions"], "trades": t, "queued": len(self.decisions("queued"))}
+        if self.cfg["rule"] == "ml":
+            from . import ml
+            out["model"] = ml.info()
         if closes_fn:
             try:
                 curve = self.book.equity_curve(closes_fn)
@@ -284,10 +329,16 @@ class _Closing:
 # ---- the same bot over past prices ---------------------------------------------------------
 
 def simulate(cfg: dict, bars_by_symbol: dict[str, list[dict]], start: str, end: str,
-             benchmark: list[dict] | None = None) -> dict:
+             benchmark: list[dict] | None = None, model: dict | None = None) -> dict:
     """Run the bot's own decision code day by day over history (open, stops, close scan),
     on a throwaway account. bars need "o","h","l","c" and must include warm-up days before start."""
-    events = {s: rule_events(cfg["rule"], cfg["params"], b) for s, b in bars_by_symbol.items() if b}
+    if cfg["rule"] == "ml" and model is None:  # train only on what was known before the start
+        from . import ml
+        p = {**ml.DEFAULT_PARAMS, **cfg["params"]}
+        model = ml.train(ml.frame(bars_by_symbol, p["horizon"]),
+                         through=(date.fromisoformat(start) - timedelta(days=1)).isoformat(),
+                         kind=p["kind"], horizon=p["horizon"])
+    events = bot_events(cfg, bars_by_symbol, model, since=start)
     by_day = {s: {b["d"]: b for b in bars} for s, bars in bars_by_symbol.items()}
     days = sorted({b["d"] for bars in bars_by_symbol.values() for b in bars if start <= b["d"] <= end})
     if len(days) < 20:
@@ -353,7 +404,8 @@ def history(symbols: list[str], start: str) -> dict[str, list[dict]]:
             sub = (df[sym] if len(symbols) > 1 else df.droplevel(0, axis=1) if df.columns.nlevels > 1 else df)
             sub = sub.dropna(subset=["Open", "Close"])
             out[sym] = [{"d": i.strftime("%Y-%m-%d"), "o": round(float(r["Open"]), 2), "h": round(float(r["High"]), 2),
-                         "l": round(float(r["Low"]), 2), "c": round(float(r["Close"]), 2)} for i, r in sub.iterrows()]
+                         "l": round(float(r["Low"]), 2), "c": round(float(r["Close"]), 2),
+                         "v": float(r["Volume"]) if r["Volume"] == r["Volume"] else 0.0} for i, r in sub.iterrows()]
         except (KeyError, ValueError):
             out[sym] = []
     return out
@@ -363,7 +415,7 @@ def backtest_bot(cfg: dict, bot_cfg: dict, years: int = 3) -> dict:
     """The bot's own code replayed over the last `years` years of real prices."""
     end = datetime.now(IST).date()
     start = end.replace(year=end.year - years)
-    warm = (start - timedelta(days=int(backtest.lookback(bot_cfg["rule"], bot_cfg["params"]) * 1.6) + 15)).isoformat()
+    warm = (start - timedelta(days=warmup_days(bot_cfg))).isoformat()
     data = history(universe(cfg), warm)
     bench = history(["^NSEI"], start.isoformat())["^NSEI"]
     result = simulate(bot_cfg, data, start.isoformat(), end.isoformat(), benchmark=bench)
@@ -421,9 +473,8 @@ def _log(msg: str) -> None:
 
 
 def _fetch(cfg: dict) -> dict[str, list[dict]]:
-    from . import screen
-    screen._cache.clear()  # always fresh for a scan
-    return screen.fetch_bars(universe(cfg))
+    """About 2 years of daily bars: enough for every bot's lookback, including the ML features."""
+    return history(universe(cfg), (datetime.now(IST).date() - timedelta(days=730)).isoformat())
 
 
 def scan_all(cfg: dict, bots: list[Bot], include_today: bool) -> str | None:
@@ -435,18 +486,19 @@ def scan_all(cfg: dict, bots: list[Bot], include_today: bool) -> str | None:
     if include_today and latest != today:
         _log(f"Today's close isn't published yet (latest is {latest}); not scanning")
         return latest
+    data = {s: [b for b in bars if include_today or b["d"] < today] for s, bars in data.items()}
+    data = {s: b for s, b in data.items() if len(b) >= 2}
+    session = max((b[-1]["d"] for b in data.values()), default=None)
+    if not session:
+        return latest
     for bot in bots:
-        events, session = {}, None
-        for sym, bars in data.items():
-            bars = [b for b in bars if include_today or b["d"] < today]
-            if len(bars) < 2:
-                continue
-            session = max(session or bars[-1]["d"], bars[-1]["d"])
-            events[sym] = rule_events(bot.cfg["rule"], bot.cfg["params"], bars).get(bars[-1]["d"]), bars[-1]["d"]
-        if not session:
+        try:
+            ev = bot_events(bot.cfg, data, since=session)
+        except Exception as e:  # one bot failing (e.g. model training) must not stop the others
+            _log(f"{bot.id}: scan failed: {e}")
             continue
         before = bot.meta("last_scan")
-        bot.scan(session, {s: ev for s, (ev, d) in events.items() if d == session})
+        bot.scan(session, {s: ev.get(s, {}).get(session) for s, b in data.items() if b[-1]["d"] == session})
         _log(f"{bot.id}: scanned {session}" + (" (already done)" if before == session else ""))
     return latest
 
@@ -499,7 +551,18 @@ def run_day(cfg: dict | None = None) -> None:
         if scan_all(cfg, bots, include_today=True) == today:
             break
         _time.sleep(300)
+    collect_news(cfg)
     _log("Day finished")
+
+
+def collect_news(cfg: dict) -> None:
+    """Save today's headlines for every stock, building the news history a sentiment model will need."""
+    from . import newsdb
+    try:
+        r = newsdb.collect(universe(cfg))
+        _log(f"news: {r['new']} new headlines ({r['total']} saved in all, {r['failed']} stocks failed)")
+    except Exception as e:
+        _log(f"news: collection failed: {e}")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -511,8 +574,19 @@ def main(argv: list[str] | None = None) -> None:
         run_day(cfg)
     elif cmd == "scan":
         scan_all(cfg, [Bot(b) for b in cfg["bots"]], include_today=datetime.now(IST).time() >= time(15, 35))
+    elif cmd == "news":
+        collect_news(cfg)
+    elif cmd == "evaluate-ml":
+        from . import ml
+        base = next(b for b in cfg["bots"] if b["rule"] == "ml")
+        ml.evaluate(universe(cfg), history, simulate, base, lambda s: history(["^NSEI"], s)["^NSEI"], log=_log)
+    elif cmd == "train-ml":
+        from . import ml
+        base = next(b for b in cfg["bots"] if b["rule"] == "ml")
+        m = ml.live_model(universe(cfg), base["params"], history, force=True)
+        _log(f"ml: trained {m['kind']} on {m['rows']} rows through {m['through']}")
     else:
-        print("Usage: python -m backend.bots [day|scan]")
+        print("Usage: python -m backend.bots [day|scan|news|evaluate-ml|train-ml]")
 
 
 if __name__ == "__main__":
